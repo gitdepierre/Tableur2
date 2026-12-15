@@ -52,7 +52,7 @@ Window list (FR-W03, FR-U05); Open Recent (FR-F12); Close; Save a Copy; Full Scr
 Gridlines and Show Formulas; Fill Down and Fill Right; Clear Formats; backup copies before a save (FR-F10, the last
 five kept); font family and size, underline, strikethrough and wrap text (FR-S01, FR-S04, partly); column widths and
 row heights set by value and by dragging the header edge (FR-S11, partly); thin borders on the cell edges (FR-S01, partly); hidden rows and columns,
-which the cursor skips (FR-E12); zoom from 10% to 400% (FR-P05); sheet move, duplicate, hide and show, and rename by double-click on a tab (FR-W01); vertical alignment (FR-S04); double-click on a header edge fits the column or row to its contents (FR-S11).
+which the cursor skips (FR-E12); zoom from 10% to 400% (FR-P05); sheet move, duplicate, hide and show, and rename by double-click on a tab (FR-W01); Paste Special values, formulas and formats (FR-E06, partly); find and replace (FR-E08, partly); vertical alignment (FR-S04); double-click on a header edge fits the column or row to its contents (FR-S11).
 
 Still open. Items marked *engine* need new engine API first.
 
@@ -61,7 +61,7 @@ Still open. Items marked *engine* need new engine API first.
 | Borders and alignment | Border width, style and colour. Shrink to fit, indent, text rotation, super- and subscript (FR-S01, FR-S04). | *engine*: CellStyle has none of these. Borders are fixed thin black lines. |
 | View | Freeze Panes. Show Headers. Dark appearance (FR-U04). Split Window. | Show Headers needs the grid to take the header size as a value. |
 | Sheets | Tab colour (FR-W01). | |
-| Edit | Paste Special. Delete (as a separate command from Clear Contents). Find and Replace (FR-E08). | Fill, and sizes over a range, are one undo step per row or column. |
+| Edit | Delete as a command separate from Clear Contents (FR-U03). Paste Special transposed (FR-E06). Find and replace with regular expressions (FR-E08). | Paste Special values, formulas and formats, and find and replace with match case and whole cell, are done. Fill and sizes over a range are one undo step per row or column. |
 | Export and print | Export PDF, HTML, Markdown, Flat ODS (FR-U02). Print and Page Setup. | |
 | Documents | Document properties (FR-W04). Settings for the recovery interval and the backup count (FR-F10, FR-F11). | |
 | Input | Dates and times, and locale-aware number input (FR-E01). | *engine*: date formats. |
@@ -73,6 +73,7 @@ Still open. Items marked *engine* need new engine API first.
 
 | Date | Change |
 |---|---|
+| 2026-12-15 | F12 progress: Paste Special (values, formulas, formats) and find and replace.
 | 2026-12-15 | F12 progress: sheet move, duplicate, hide, rename by tab double-click. |
 | 2026-12-15 | F12 progress: zoom 10% to 400%, vertical alignment, auto-fit on header double-click.
 | 2026-12-15 | F12 progress: text properties, column widths and row heights, borders, hidden rows and columns, find, windows, backups. |

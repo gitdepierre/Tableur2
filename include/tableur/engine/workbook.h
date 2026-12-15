@@ -74,8 +74,17 @@ struct CsvOptions {
 // A copy of a range, for the clipboard (FR-E05). Formulas keep their text. Pasting moves their relative
 // references by the distance between the target and the source.
 struct ClipboardCell {
-    std::string input;  // as CellView::input
+    std::string input;       // as CellView::input
+    std::string valueInput;  // the value as typed: the shown text for a formula, otherwise the input
     CellStyle style;
+};
+
+// What a paste brings over (FR-E06). Values and formulas keep the destination's formatting; formats keep its content.
+enum class PasteMode { All, Values, Formulas, Formats };
+
+struct FindOptions {
+    bool matchCase = false;   // ASCII letters are compared exactly when true
+    bool wholeCell = false;   // a cell matches only when its whole input equals the search text
 };
 
 struct ClipboardPayload {
@@ -150,6 +159,10 @@ public:
     // other applications. clearRange removes the content of an area and keeps its styles (undoable).
     Result<ClipboardPayload> copy(SheetId sheet, RangeAddress area) const;
     Result<void> paste(SheetId sheet, CellAddress at, const ClipboardPayload& payload);
+    Result<void> pasteSpecial(SheetId sheet, CellAddress at, const ClipboardPayload& payload, PasteMode mode);
+    // Replaces text in every cell's input, including formulas (FR-E08). Returns the number of cells changed.
+    // One undo step. An empty search text changes nothing.
+    Result<std::size_t> replaceAll(SheetId sheet, std::string_view search, std::string_view replacement, FindOptions options);
     Result<void> pasteText(SheetId sheet, CellAddress at, const std::string& text);
     Result<void> clearRange(SheetId sheet, RangeAddress area);
 

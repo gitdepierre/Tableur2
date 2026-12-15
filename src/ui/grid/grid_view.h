@@ -52,6 +52,8 @@ public:
     void copySelection();
     void cutSelection();
     void pasteAtCursor();
+    // Paste Special (FR-E06): values, formulas or formats of the copied cells. Other text is pasted as values.
+    void pasteSpecialAtCursor(PasteMode mode);
     void clearSelection();
     // Selects every cell of the sheet. The active cell stays where it was, as in spreadsheets.
     void selectAll();

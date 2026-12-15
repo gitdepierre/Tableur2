@@ -3,7 +3,10 @@
 #include <QAction>
 #include <QColor>
 #include <QColorDialog>
+#include <QCheckBox>
 #include <QDialog>
+#include <QDialogButtonBox>
+#include <QFormLayout>
 #include <QCloseEvent>
 #include <QEvent>
 #include <QComboBox>
@@ -145,6 +148,11 @@ MainWindow::MainWindow(QWidget* parent)
     QAction* cutAction = addCommand(edit, tr("Cu&t"), QKeySequence::Cut, [this] { grid_->cutSelection(); });
     QAction* copyAction = addCommand(edit, tr("&Copy"), QKeySequence::Copy, [this] { grid_->copySelection(); });
     QAction* pasteAction = addCommand(edit, tr("&Paste"), QKeySequence::Paste, [this] { grid_->pasteAtCursor(); });
+    QMenu* pasteSpecial = edit->addMenu(tr("Paste &Special"));
+    addCommand(pasteSpecial, tr("&Values"), QKeySequence(), [this] { grid_->pasteSpecialAtCursor(PasteMode::Values); });
+    addCommand(pasteSpecial, tr("&Formulas"), QKeySequence(), [this] { grid_->pasteSpecialAtCursor(PasteMode::Formulas); });
+    addCommand(pasteSpecial, tr("F&ormats"), QKeySequence(), [this] { grid_->pasteSpecialAtCursor(PasteMode::Formats); });
+    addCommand(edit, tr("Find and &Replace..."), QKeySequence(Qt::CTRL | Qt::ALT | Qt::Key_F), [this] { findReplaceCommand(); });
     addCommand(edit, tr("Clear &Contents"), QKeySequence::Delete, [this] { grid_->clearSelection(); });
     edit->addSeparator();
     addCommand(edit, tr("Select &All"), QKeySequence::SelectAll, [this] { grid_->selectAll(); });
@@ -1047,6 +1055,50 @@ void MainWindow::findCommand() {
 }
 
 // Moves to the next cell after the cursor whose text contains the search text, wrapping to the start.
+// Find and Replace (FR-E08): text, match case and whole cell options. Replaces in every cell of the current sheet.
+void MainWindow::findReplaceCommand() {
+    if (!session_->workbook()) return;
+    if (grid_->isEditing() && !grid_->commitEdit()) return;
+    QDialog dialog(this);
+    dialog.setWindowTitle(tr("Find and Replace"));
+    auto* form = new QFormLayout(&dialog);
+    auto* find = new QLineEdit(findText_);
+    find->setObjectName("findText");
+    auto* replace = new QLineEdit;
+    replace->setObjectName("replaceText");
+    auto* matchCase = new QCheckBox(tr("Match &case"));
+    matchCase->setObjectName("matchCase");
+    auto* wholeCell = new QCheckBox(tr("Whole &cell"));
+    wholeCell->setObjectName("wholeCell");
+    form->addRow(tr("Find:"), find);
+    form->addRow(tr("Replace with:"), replace);
+    form->addRow(matchCase);
+    form->addRow(wholeCell);
+    auto* buttons = new QDialogButtonBox(QDialogButtonBox::Close);
+    auto* replaceAll = buttons->addButton(tr("Replace &All"), QDialogButtonBox::ActionRole);
+    form->addRow(buttons);
+    connect(replaceAll, &QPushButton::clicked, &dialog, [&] {
+        FindOptions options;
+        options.matchCase = matchCase->isChecked();
+        options.wholeCell = wholeCell->isChecked();
+        replaceEverywhere(find->text(), replace->text(), options);
+        findText_ = find->text();
+    });
+    connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+    dialog.exec();
+}
+
+void MainWindow::replaceEverywhere(const QString& search, const QString& replacement, FindOptions options) {
+    Workbook* book = session_->workbook();
+    if (!book || search.isEmpty()) return;
+    const auto changed = book->replaceAll(currentSheet_, search.toUtf8().toStdString(), replacement.toUtf8().toStdString(), options);
+    if (!changed) {
+        reportError(tr("Replace"), changed.error());
+        return;
+    }
+    statusBar()->showMessage(tr("%1 cell(s) changed.").arg(changed.value()), 5000);
+}
+
 void MainWindow::findNext() {
     if (!session_->workbook()) return;
     if (findText_.isEmpty()) {

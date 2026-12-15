@@ -787,6 +787,16 @@ void GridView::cutSelection() {
     clearSelection();
 }
 
+void GridView::pasteSpecialAtCursor(PasteMode mode) {
+    if (editing_ || !book_) return;
+    const QString text = QGuiApplication::clipboard()->text();
+    const QString copiedText = copied_ ? QString::fromUtf8(copied_->text.data(), static_cast<qsizetype>(copied_->text.size())) : QString();
+    const auto written = (copied_ && text == copiedText)
+                             ? book_->pasteSpecial(sheet_, current_, *copied_, mode)
+                             : book_->pasteText(sheet_, current_, text.toUtf8().toStdString());
+    if (!written) reportFailure(tr("Paste Special"), written.error());
+}
+
 void GridView::pasteAtCursor() {
     if (editing_) {
         editor_->paste();

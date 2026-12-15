@@ -185,6 +185,16 @@ after the call; it does not read the engine again to find what changed.
   stores a hidden sheet with `table:display="false"`.
 - All three are undoable. `SheetInfo.hidden` reports visibility.
 
+### Paste Special and replace (F12)
+
+- `pasteSpecial(sheet, at, payload, PasteMode)`. `PasteMode::All` is `paste`. `Values` pastes the value as typed (the shown
+  text for a formula) and keeps the destination's formatting. `Formulas` pastes the input and keeps the formatting.
+  `Formats` keeps the destination's content and pastes the formatting. Transposing is not done yet.
+- `ClipboardCell.valueInput` holds the value for `Values`. Formula results are the shown text, so number formats apply.
+- `replaceAll(sheet, search, replacement, FindOptions)` replaces text in each cell's input, formulas included. Options:
+  `matchCase` and `wholeCell`. It returns the number of cells changed and is one undo step. Regular expressions are
+  not supported.
+
 ## 5a. Clipboard and editing (F10)
 
 - `CellView::input` is the text that re-enters a cell when it is edited: the formula with its leading `=`, or the
@@ -242,6 +252,7 @@ Adopted:
 |---|---|---|
 | 2026-12-15 | Draft created from ADR-0018. | Owner (ADR-0018 validated) |
 | 2026-12-15 | API review rule (section 9) approved. | Owner |
+| 2026-12-15 | F12 (Paste Special, replaceAll): `PasteMode`, `pasteSpecial`, `FindOptions`, `replaceAll`, `ClipboardCell.valueInput`. Additive. | Pending owner review (additive) |
 | 2026-12-15 | F12 (sheet order, duplicate, hidden sheets): `moveSheet`, `duplicateSheet`, `setSheetHidden`, `SheetInfo.hidden`. Saved in ODS. Additive. | Pending owner review (additive) |
 | 2026-12-15 | F12 (borders and hidden rows and columns): `Borders`, `StylePatch.borders`, `setColumnHidden`, `setRowHidden`, `hiddenColumns`, `hiddenRows`. Saved in ODS. Additive. | Pending owner review (additive) |
 | 2026-12-15 | F12 (sizes): `setColumnWidth`, `setRowHeight`, `columnWidths`, `rowHeights`, `AxisSize`. Saved in ODS. Additive. | Pending owner review (additive) |

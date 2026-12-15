@@ -77,6 +77,62 @@ TEST(SheetOps, HiddenSheetSurvivesASave) {
     fs::remove_all(folder, ec);
 }
 
+TEST(PasteSpecial, ValuesKeepDestinationFormatsAndFormatsKeepContent) {
+    Workbook book = Workbook::create().value();
+    const SheetId sheet = book.sheets().front().id;
+    ASSERT_TRUE(book.setCell(sheet, CellAddress{0, 0}, "2").ok());
+    ASSERT_TRUE(book.setCell(sheet, CellAddress{0, 1}, "=A1*3").ok());
+    StylePatch bold;
+    bold.bold = true;
+    ASSERT_TRUE(book.formatRange(sheet, RangeAddress{CellAddress{0, 0}, CellAddress{0, 1}}, bold).ok());
+    const ClipboardPayload payload = book.copy(sheet, RangeAddress{CellAddress{0, 1}, CellAddress{0, 1}}).value();
+
+    // Destination with its own text and italic style.
+    ASSERT_TRUE(book.setCell(sheet, CellAddress{5, 5}, "old").ok());
+    StylePatch italic;
+    italic.italic = true;
+    ASSERT_TRUE(book.formatRange(sheet, RangeAddress{CellAddress{5, 5}, CellAddress{5, 5}}, italic).ok());
+
+    ASSERT_TRUE(book.pasteSpecial(sheet, CellAddress{5, 5}, payload, PasteMode::Values).ok());
+    const CellView values = book.cell(sheet, CellAddress{5, 5}).value();
+    EXPECT_EQ(values.text, "6");
+    EXPECT_TRUE(book.style(values.style).italic);  // formatting of the destination stays
+
+    ASSERT_TRUE(book.pasteSpecial(sheet, CellAddress{6, 5}, payload, PasteMode::Formats).ok());
+    EXPECT_TRUE(book.cell(sheet, CellAddress{6, 5}).value().text.empty());   // content is not pasted
+    EXPECT_TRUE(book.style(book.cell(sheet, CellAddress{6, 5}).value().style).bold);
+}
+
+TEST(FindReplace, ReplacesInTextAndFormulasAsOneUndoStep) {
+    Workbook book = Workbook::create().value();
+    const SheetId sheet = book.sheets().front().id;
+    ASSERT_TRUE(book.setCell(sheet, CellAddress{0, 0}, "Apple pie").ok());
+    ASSERT_TRUE(book.setCell(sheet, CellAddress{1, 0}, "apple").ok());
+    ASSERT_TRUE(book.setCell(sheet, CellAddress{2, 0}, "pear").ok());
+
+    EXPECT_EQ(book.replaceAll(sheet, "apple", "fig", FindOptions{}).value(), 2u);  // ignores case by default
+    EXPECT_EQ(book.cell(sheet, CellAddress{0, 0}).value().input, "fig pie");
+    EXPECT_EQ(book.cell(sheet, CellAddress{1, 0}).value().input, "fig");
+
+    ASSERT_TRUE(book.undo().ok());
+    EXPECT_EQ(book.cell(sheet, CellAddress{0, 0}).value().input, "Apple pie");
+    EXPECT_EQ(book.cell(sheet, CellAddress{1, 0}).value().input, "apple");
+
+    FindOptions whole;
+    whole.wholeCell = true;
+    whole.matchCase = true;
+    EXPECT_EQ(book.replaceAll(sheet, "apple", "fig", whole).value(), 1u);  // only the exact cell
+    EXPECT_EQ(book.cell(sheet, CellAddress{1, 0}).value().input, "fig");
+    EXPECT_EQ(book.cell(sheet, CellAddress{0, 0}).value().input, "Apple pie");
+}
+
+TEST(FindReplace, EmptySearchChangesNothing) {
+    Workbook book = Workbook::create().value();
+    const SheetId sheet = book.sheets().front().id;
+    ASSERT_TRUE(book.setCell(sheet, CellAddress{0, 0}, "x").ok());
+    EXPECT_EQ(book.replaceAll(sheet, "", "y", FindOptions{}).value(), 0u);
+}
+
 TEST(Fit, ListsTheFilledRowsAndColumns) {
     Workbook book = Workbook::create().value();
     const SheetId sheet = book.sheets().front().id;

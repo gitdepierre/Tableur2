@@ -721,7 +721,8 @@ Result<ClipboardPayload> Workbook::copy(SheetId sheet, RangeAddress area) const 
     for (std::uint32_t row = area.first.row; row <= area.last.row; ++row) {
         for (std::uint32_t column = area.first.column; column <= area.last.column; ++column) {
             const CellView view = cell(sheet, CellAddress{row, static_cast<std::uint16_t>(column)}).value();
-            payload.cells.push_back(ClipboardCell{view.input, impl_->styles.get(view.style)});
+            payload.cells.push_back(ClipboardCell{view.input, view.formula.empty() ? view.input : view.text,
+                                                  impl_->styles.get(view.style)});
             records[row - area.first.row][column - area.first.column] = view.text;
         }
     }
@@ -732,6 +733,10 @@ Result<ClipboardPayload> Workbook::copy(SheetId sheet, RangeAddress area) const 
 }
 
 Result<void> Workbook::paste(SheetId sheet, CellAddress at, const ClipboardPayload& payload) {
+    return pasteSpecial(sheet, at, payload, PasteMode::All);
+}
+
+Result<void> Workbook::pasteSpecial(SheetId sheet, CellAddress at, const ClipboardPayload& payload, PasteMode mode) {
     if (!impl_->findSheet(sheet)) return error(EngineError::Code::NoSuchSheet, "no sheet with this id");
     if (!at.isValid()) return error(EngineError::Code::OutOfRange, "cell is outside the sheet limits");
     if (payload.rows == 0 || payload.columns == 0 ||
@@ -752,10 +757,22 @@ Result<void> Workbook::paste(SheetId sheet, CellAddress at, const ClipboardPaylo
     for (std::size_t i = 0; i < payload.cells.size(); ++i) {
         const std::uint32_t row = at.row + static_cast<std::uint32_t>(i / payload.columns);
         const auto column = static_cast<std::uint16_t>(at.column + i % payload.columns);
-        auto built = buildCell(payload.cells[i].input, rowOffset, columnOffset);
+        const CellAddress target{row, column};
+        const ClipboardCell& source = payload.cells[i];
+        if (mode == PasteMode::Formats) {
+            // Only the formatting comes over; the destination keeps its content.
+            StoredCell kept;
+            if (const StoredCell* existing = impl_->findSheet(sheet)->cells.find(target)) kept = *existing;
+            prepared.push_back(Impl::Prepared{target, std::move(kept), impl_->styles.intern(source.style)});
+            continue;
+        }
+        const std::string& input = mode == PasteMode::Values ? source.valueInput : source.input;
+        auto built = buildCell(input, rowOffset, columnOffset);
         if (!built) return built.error();
-        prepared.push_back(Impl::Prepared{CellAddress{row, column}, std::move(built).value(),
-                                          impl_->styles.intern(payload.cells[i].style)});
+        // Values and formulas keep the destination's formatting.
+        const std::optional<StyleId> style = mode == PasteMode::All ? std::optional<StyleId>{impl_->styles.intern(source.style)}
+                                                                    : std::nullopt;
+        prepared.push_back(Impl::Prepared{target, std::move(built).value(), style});
     }
     impl_->commit(sheet, std::move(prepared),
                   RangeAddress{at, CellAddress{static_cast<std::uint32_t>(lastRow), static_cast<std::uint16_t>(lastColumn)}});
@@ -1016,6 +1033,49 @@ std::string asciiLower(std::string_view text) {
 }
 
 }  // namespace
+
+Result<std::size_t> Workbook::replaceAll(SheetId sheet, std::string_view search, std::string_view replacement, FindOptions options) {
+    const Impl::SheetEntry* entry = impl_->findSheet(sheet);
+    if (!entry) return error(EngineError::Code::NoSuchSheet, "no sheet with this id");
+    if (search.empty()) return std::size_t{0};
+
+    const auto fold = [&](std::string_view text) { return options.matchCase ? std::string(text) : asciiLower(text); };
+    const std::string needle = fold(search);
+    std::vector<Impl::Prepared> changes;
+    RangeAddress area{CellAddress{0, 0}, CellAddress{0, 0}};
+    entry->cells.forEach([&](CellAddress at, const StoredCell& cell) {
+        const std::string haystack = fold(cell.input);
+        std::string updated;
+        if (options.wholeCell) {
+            if (haystack != needle) return;
+            updated = std::string(replacement);
+        } else {
+            if (haystack.find(needle) == std::string::npos) return;
+            // Replace in the original text, at the positions found in the folded copy; folding keeps lengths.
+            std::size_t from = 0;
+            std::size_t hit;
+            while ((hit = haystack.find(needle, from)) != std::string::npos) {
+                updated.append(cell.input, from, hit - from);
+                updated.append(replacement);
+                from = hit + needle.size();
+            }
+            updated.append(cell.input, from, std::string::npos);
+        }
+        auto built = buildCell(updated, 0, 0);
+        if (!built) return;  // a replacement that makes an invalid formula leaves the cell as it was
+        changes.push_back(Impl::Prepared{at, std::move(built).value(), std::nullopt});
+    });
+    if (changes.empty()) return std::size_t{0};
+    for (const Impl::Prepared& change : changes) {
+        area.first.row = std::min(area.first.row, change.at.row);
+        area.first.column = std::min(area.first.column, change.at.column);
+        area.last.row = std::max(area.last.row, change.at.row);
+        area.last.column = std::max(area.last.column, change.at.column);
+    }
+    const std::size_t count = changes.size();
+    impl_->commit(sheet, std::move(changes), area);
+    return count;
+}
 
 Result<std::optional<CellAddress>> Workbook::find(SheetId sheet, std::string_view text, CellAddress from) const {
     const Impl::SheetEntry* entry = impl_->findSheet(sheet);

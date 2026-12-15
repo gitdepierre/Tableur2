@@ -383,6 +383,13 @@ TEST(Sheets, DuplicateMoveHideAndShowFromTheSheetMenu) {
     EXPECT_EQ(window.failures, 0);
 }
 
+TEST(Edit, PasteSpecialSubmenuIsInTheEditMenu) {
+    QuietWindow window;
+    EXPECT_NE(menuItem(window, "&Edit", "Paste &Special"), nullptr);
+    EXPECT_NE(findAction(&window, "Find and &Replace..."), nullptr);
+    EXPECT_EQ(window.failures, 0);
+}
+
 TEST(Window, MinimiseAndZoomAreInTheWindowMenu) {
     QuietWindow window;
     // The Window menu is built when it opens, so open it first.
