@@ -1,0 +1,20 @@
+# Build output
+build/
+out/
+cmake-build-*/
+CMakeUserPresets.json
+
+# OS and editor files
+.DS_Store
+.idea/
+.vscode/
+*.swp
+
+# Local Claude settings
+.claude/settings.local.json
+
+# Test artifacts
+tests/data/tmp/
+
+# Local engineering guidelines, not part of the repository
+CLAUDE.md

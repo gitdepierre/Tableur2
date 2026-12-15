@@ -1,0 +1,175 @@
+# Engine API (draft)
+
+Status: **Draft.** This is the planned public contract of the engine (`include/tableur/engine/`), defined by
+[ADR-0018](../decisions/README.md#adr-0018-engine-and-ui-are-separated-by-a-public-api-contract). Nothing here
+is implemented yet. The UI is built against this document and the fake engine, not against `src/core/`.
+
+Review of this document and of every API change: **approved by the owner, 2026-12-15** (see section 9).
+
+## 1. Rules for every call
+
+- **Single-threaded.** All calls are made from one thread. The engine does not start threads. The UI calls the
+  engine on the main thread.
+- **No Qt types.** Strings are `std::string` (UTF-8). Numbers are `double`, integers are `std::int64_t`.
+- **Errors are values.** A call returns `Result<T>` (value or `EngineError`). Nothing throws across this boundary.
+- **Snapshots, not references.** Results are copies. A `CellView` stays valid after later edits.
+- **Display text is produced by the engine.** `CellView::text` is the string the UI shows, formatted with the
+  cell's number format, date rules and the document's locale. The UI does not format values itself.
+- **Limits:** 1,048,576 rows and 16,384 columns per sheet (NFR-02). Calls outside the limit return
+  `EngineError::OutOfRange`.
+- **Long operations are synchronous.** There is no cancellation or progress reporting in this version. Large CSV
+  import is out of scope for now.
+
+## 2. Value types
+
+```cpp
+namespace tableur {
+
+struct CellAddress {          // zero-based; A1 is {0, 0}
+    std::uint32_t row;        // 0 .. 1'048'575
+    std::uint16_t column;     // 0 .. 16'383
+};
+
+struct RangeAddress {         // inclusive
+    CellAddress first;
+    CellAddress last;
+};
+
+enum class CellKind { Empty, Number, Text, Boolean, Error };
+
+enum class ErrorValue { Div0, Value, Ref, Name, NA, Num, Null, Circ };
+
+struct CellView {
+    CellKind kind;
+    double number;            // valid when kind == Number
+    std::string text;         // display text, formatted by the engine
+    std::string formula;      // A1 syntax with the leading '=', empty if not a formula
+    ErrorValue error;         // valid when kind == Error
+    StyleId style;            // see section 5
+};
+
+struct EngineError {
+    enum class Code { OutOfRange, InvalidFormula, NoSuchSheet, NameInUse, NothingToUndo, NothingToRedo,
+                      IoFailed, CorruptFile, UnsupportedVersion };
+    Code code;
+    std::string message;      // English, for logs and tests; the UI maps codes to its own strings
+};
+
+template <typename T> class Result;   // a T or an EngineError; `Result<void>` has no value (see note below)
+
+}  // namespace tableur
+```
+
+Note: `std::expected` is C++23. ADR-0002 fixes C++20, so the engine defines its own `Result<T>` with the same
+shape. The sketch above shows the intent.
+
+## 3. Workbook (the only entry point)
+
+```cpp
+class Workbook {
+public:
+    static Result<Workbook> create();                          // one sheet named "Sheet1" (FR-F01)
+    static Result<Workbook> open(const std::filesystem::path& file);   // ODS (FR-F02)
+
+    // Sheets
+    Result<SheetId> addSheet(std::string name);               // FR-W01
+    Result<void>    renameSheet(SheetId sheet, std::string name);
+    Result<void>    removeSheet(SheetId sheet);
+    std::vector<SheetInfo> sheets() const;                    // name, id, hidden flag
+
+    // Cells
+    Result<void>     setCell(SheetId sheet, CellAddress at, std::string input);   // "=..." is a formula
+    Result<CellView> cell(SheetId sheet, CellAddress at) const;
+    Result<std::vector<CellView>> range(SheetId sheet, RangeAddress area) const; // row-major
+
+    // Structure (references are adjusted, FR-E11)
+    Result<void> insertRows(SheetId sheet, std::uint32_t at, std::uint32_t count);
+    Result<void> deleteRows(SheetId sheet, std::uint32_t at, std::uint32_t count);
+    Result<void> insertColumns(SheetId sheet, std::uint16_t at, std::uint16_t count);
+    Result<void> deleteColumns(SheetId sheet, std::uint16_t at, std::uint16_t count);
+
+    // Undo and redo (the engine owns the history)
+    Result<void> undo();
+    Result<void> redo();
+    bool canUndo() const;
+    bool canRedo() const;
+
+    // Clipboard (the UI writes the strings to the pasteboard)
+    Result<ClipboardPayload> copy(SheetId sheet, RangeAddress area) const;   // text + formulas
+    Result<void>             paste(SheetId sheet, CellAddress at, const ClipboardPayload& payload);
+
+    // Save and recovery (engine-side, see section 6)
+    Result<void> save(const std::filesystem::path& file);
+    Result<void> saveRecoveryCopy();                          // FR-F11
+    bool         hasUnsavedChanges() const;
+
+    // Change notifications (section 4)
+    using ChangeListener = std::function<void(const ChangeSet&)>;
+    ListenerId addChangeListener(ChangeListener listener);
+    void       removeChangeListener(ListenerId id);
+};
+```
+
+Names are a sketch of the planned contract. The final names are fixed when the first version of the facade is
+implemented, and the changelog records the result.
+
+## 4. Change notifications
+
+After every successful command, each registered listener receives one `ChangeSet`:
+
+```cpp
+struct ChangeSet {
+    std::vector<RangeAddress> cellsChanged;   // includes cells changed by recalculation
+    std::vector<SheetId> sheetsChanged;       // sheets added, renamed, removed or reordered
+    bool structureChanged;                    // rows or columns inserted or deleted
+};
+```
+
+The listener runs on the calling thread, before the call returns. The UI repaints inside the listener or
+after the call; it does not read the engine again to find what changed.
+
+## 5. Styles
+
+- `StyleId` is a 32-bit handle into the workbook's style pool (ADR-0016). It is valid only for the workbook that
+  issued it.
+- `Workbook::style(StyleId) const` returns a `CellStyle` snapshot: font, colours, alignment, number format,
+  borders (borders are P2).
+- Setting a style is a command: `setStyle(sheet, area, CellStyle)`. It is undoable.
+
+## 6. Save and recovery (engine-side)
+
+- `save` writes to a temporary file in the same folder, then renames it over the target (FR-F03). An interrupted
+  save leaves the previous file intact.
+- `saveRecoveryCopy` writes a recovery file to the application support folder. The UI calls it on a timer; the
+  engine does not start the timer (single-threaded, no hidden work).
+- `open` returns `CorruptFile` or `UnsupportedVersion` where the file cannot be read safely (FR-F13). Unknown parts
+  are kept and written back on save (ADR-0011).
+
+## 7. Undo
+
+- Every command that changes the workbook adds one entry to the history.
+- `undo` and `redo` restore the state and emit a `ChangeSet` like any other command.
+- The history is in memory. It is not saved to the file.
+
+## 8. Fake engine (for UI tests)
+
+`tests/fakes/fake_workbook.h` implements the same `Workbook` interface in memory, with fixed results for a
+few formulas. UI tests use it. The fake must stay in step with this document; a contract test runs the same
+cases against the real engine and the fake.
+
+## 9. API review (approved by the owner, 2026-12-15)
+
+Adopted:
+
+1. Every change under `include/tableur/engine/` has a changelog entry in section 10 and a contract test.
+2. A change that removes, renames or changes the meaning of a call or type is **breaking**. A breaking change
+   needs an ADR before it is merged.
+3. The owner approves each breaking change. Additive changes are approved in the same review as the code.
+4. This document is the reference. A change to the code that is not reflected here is not complete.
+
+## 10. Changelog
+
+| Date | Change | Approved by |
+|---|---|---|
+| 2026-12-15 | Draft created from ADR-0018. | Owner (ADR-0018 validated) |
+| 2026-12-15 | API review rule (section 9) approved. | Owner |
