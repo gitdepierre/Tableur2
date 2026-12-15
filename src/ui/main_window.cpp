@@ -1,6 +1,9 @@
 #include "main_window.h"
 
 #include <QAction>
+#include <QColor>
+#include <QColorDialog>
+#include <QDialog>
 #include <QCloseEvent>
 #include <QEvent>
 #include <QFileDialog>
@@ -16,9 +19,13 @@
 #include <QPushButton>
 #include <QStatusBar>
 #include <QTabBar>
+#include <QTimer>
 #include <QVBoxLayout>
 #include <QVariant>
 
+#include <filesystem>
+
+#include "csv_options_dialog.h"
 #include "document_session.h"
 #include "grid/grid_view.h"
 
@@ -59,12 +66,13 @@ MainWindow::MainWindow(QWidget* parent)
       status_(new QLabel),
       undoAction_(nullptr),
       redoAction_(nullptr),
-      currentSheet_{} {
+      currentSheet_{},
+      autosave_(new QTimer(this)) {
     setWindowTitle(tr("Tableur"));
     resize(1000, 640);
 
     // Adds a menu command with a standard shortcut. The shortcut is the platform's own.
-    const auto addCommand = [this](QMenu* menu, const QString& text, QKeySequence::StandardKey key, auto slot) {
+    const auto addCommand = [this](QMenu* menu, const QString& text, const QKeySequence& key, auto slot) {
         QAction* action = menu->addAction(text);
         action->setShortcut(key);
         connect(action, &QAction::triggered, this, slot);
@@ -74,6 +82,9 @@ MainWindow::MainWindow(QWidget* parent)
     QMenu* file = menuBar()->addMenu(tr("&File"));
     addCommand(file, tr("&New"), QKeySequence::New, [this] { newDocument(); });
     addCommand(file, tr("&Open..."), QKeySequence::Open, [this] { openDocument(); });
+    file->addSeparator();
+    addCommand(file, tr("&Import Text (CSV, TSV)..."), QKeySequence(), [this] { importCsv(); });
+    addCommand(file, tr("&Export Text (CSV, TSV)..."), QKeySequence(), [this] { exportCsv(); });
     file->addSeparator();
     addCommand(file, tr("&Save"), QKeySequence::Save, [this] { saveDocument(); });
     addCommand(file, tr("Save &As..."), QKeySequence::SaveAs, [this] { saveDocumentAs(); });
@@ -89,6 +100,61 @@ MainWindow::MainWindow(QWidget* parent)
     addCommand(edit, tr("&Copy"), QKeySequence::Copy, [this] { grid_->copySelection(); });
     addCommand(edit, tr("&Paste"), QKeySequence::Paste, [this] { grid_->pasteAtCursor(); });
     addCommand(edit, tr("Clear &Contents"), QKeySequence::Delete, [this] { grid_->clearSelection(); });
+
+    QMenu* format = menuBar()->addMenu(tr("F&ormat"));
+    addCommand(format, tr("&Bold"), QKeySequence(Qt::CTRL | Qt::Key_B), [this] { toggleBold(); });
+    addCommand(format, tr("&Italic"), QKeySequence(Qt::CTRL | Qt::Key_I), [this] { toggleItalic(); });
+    format->addSeparator();
+    addCommand(format, tr("Align &Left"), QKeySequence(), [this] {
+        StylePatch patch;
+        patch.align = HorizontalAlign::Left;
+        formatSelection(patch);
+    });
+    addCommand(format, tr("Align &Centre"), QKeySequence(), [this] {
+        StylePatch patch;
+        patch.align = HorizontalAlign::Center;
+        formatSelection(patch);
+    });
+    addCommand(format, tr("Align &Right"), QKeySequence(), [this] {
+        StylePatch patch;
+        patch.align = HorizontalAlign::Right;
+        formatSelection(patch);
+    });
+    format->addSeparator();
+    addCommand(format, tr("&General Number"), QKeySequence(), [this] {
+        StylePatch patch;
+        patch.number = NumberFormat{};
+        formatSelection(patch);
+    });
+    addCommand(format, tr("&Number (2 decimals)"), QKeySequence(), [this] {
+        StylePatch patch;
+        patch.number = NumberFormat{NumberFormatKind::Fixed, 2, true};
+        formatSelection(patch);
+    });
+    addCommand(format, tr("&Percent"), QKeySequence(), [this] {
+        StylePatch patch;
+        patch.number = NumberFormat{NumberFormatKind::Percent, 0, false};
+        formatSelection(patch);
+    });
+    format->addSeparator();
+    addCommand(format, tr("&Text Colour..."), QKeySequence(), [this] { chooseTextColour(); });
+    addCommand(format, tr("&Background Colour..."), QKeySequence(), [this] { chooseFillColour(); });
+    addCommand(format, tr("No &Background"), QKeySequence(), [this] {
+        StylePatch patch;
+        patch.clearFill = true;
+        formatSelection(patch);
+    });
+    format->addSeparator();
+    addCommand(format, tr("&Clear Formatting"), QKeySequence(), [this] {
+        StylePatch patch;
+        patch.bold = false;
+        patch.italic = false;
+        patch.textColor = 0x000000;
+        patch.clearFill = true;
+        patch.align = HorizontalAlign::General;
+        patch.number = NumberFormat{};
+        formatSelection(patch);
+    });
 
     // Sheet tabs, then the name box and formula bar, then the grid. The cell line is in the status bar.
     tabs_->setObjectName("sheetTabs");
@@ -149,6 +215,43 @@ MainWindow::MainWindow(QWidget* parent)
 
     if (auto created = session_->newWorkbook(); !created) reportError(tr("Create workbook"), created.error());
     grid_->setFocus();
+
+    // Recovery copies are written every minute while there are unsaved changes (FR-F11).
+    autosave_->setInterval(60 * 1000);
+    connect(autosave_, &QTimer::timeout, this, [this] { autosave(); });
+}
+
+void MainWindow::startRecoveryService() {
+    offerRecovery();
+    autosave_->start();
+}
+
+void MainWindow::offerRecovery() {
+    const QStringList files = session_->recoveryFiles();
+    if (files.isEmpty()) return;
+    QMessageBox box(this);
+    box.setIcon(QMessageBox::Question);
+    box.setText(tr("Recover unsaved work?"));
+    box.setInformativeText(tr("A copy of a workbook that was not saved was found. Recover it, or discard it."));
+    QPushButton* recover = box.addButton(tr("Recover"), QMessageBox::AcceptRole);
+    QPushButton* discard = box.addButton(tr("Discard"), QMessageBox::DestructiveRole);
+    box.setDefaultButton(recover);
+    box.exec();
+    if (box.clickedButton() == recover) {
+        if (auto recovered = session_->recover(files.first()); !recovered) {
+            reportError(tr("Recover"), recovered.error());
+        } else {
+            refreshSheets();
+        }
+    } else if (box.clickedButton() == discard) {
+        session_->discardRecoveryFiles();
+    }
+}
+
+void MainWindow::autosave() {
+    if (auto written = session_->writeRecoveryCopy(); !written) {
+        statusBar()->showMessage(tr("The recovery copy could not be written."), 10000);
+    }
 }
 
 MainWindow::~MainWindow() {
@@ -215,12 +318,91 @@ void MainWindow::redo() {
     refreshSheets();
 }
 
-void MainWindow::closeEvent(QCloseEvent* event) {
-    if (confirmDiscardChanges()) {
-        event->accept();
-    } else {
-        event->ignore();
+void MainWindow::importCsv() {
+    if (!session_->workbook()) return;
+    if (grid_->isEditing() && !grid_->commitEdit()) return;
+    const QString file = QFileDialog::getOpenFileName(this, tr("Import Text"), QString(),
+                                                      tr("Text files (*.csv *.tsv *.txt)"));
+    if (file.isEmpty()) return;
+    CsvOptionsDialog dialog(true, file.endsWith(".tsv", Qt::CaseInsensitive), this);
+    if (dialog.exec() != QDialog::Accepted) return;
+
+    const auto imported = session_->workbook()->importCsv(std::filesystem::path(file.toUtf8().toStdString()),
+                                                          dialog.options());
+    if (!imported) {
+        reportError(tr("Import %1").arg(file), imported.error());
+        return;
     }
+    currentSheet_ = imported.value();  // select the new sheet after the tabs are rebuilt
+    refreshSheets();
+}
+
+void MainWindow::exportCsv() {
+    if (!session_->workbook()) return;
+    if (grid_->isEditing() && !grid_->commitEdit()) return;
+    const QString file = QFileDialog::getSaveFileName(this, tr("Export Text"), QString(),
+                                                      tr("Comma separated (*.csv);;Tab separated (*.tsv)"));
+    if (file.isEmpty()) return;
+    CsvOptionsDialog dialog(false, file.endsWith(".tsv", Qt::CaseInsensitive), this);
+    if (dialog.exec() != QDialog::Accepted) return;
+
+    if (auto exported = session_->workbook()->exportCsv(currentSheet_, std::filesystem::path(file.toUtf8().toStdString()),
+                                                        dialog.options());
+        !exported) {
+        reportError(tr("Export %1").arg(file), exported.error());
+    }
+}
+
+void MainWindow::formatSelection(const StylePatch& patch) {
+    if (!session_->workbook()) return;
+    if (grid_->isEditing() && !grid_->commitEdit()) return;
+    if (auto formatted = session_->workbook()->formatRange(currentSheet_, grid_->selection(), patch); !formatted) {
+        reportError(tr("Format"), formatted.error());
+    }
+}
+
+CellStyle MainWindow::activeStyle() const {
+    if (!session_->workbook()) return CellStyle{};
+    const auto cell = session_->workbook()->cell(currentSheet_, grid_->currentCell());
+    return cell ? session_->workbook()->style(cell.value().style) : CellStyle{};
+}
+
+void MainWindow::toggleBold() {
+    StylePatch patch;
+    patch.bold = !activeStyle().bold;
+    formatSelection(patch);
+}
+
+void MainWindow::toggleItalic() {
+    StylePatch patch;
+    patch.italic = !activeStyle().italic;
+    formatSelection(patch);
+}
+
+void MainWindow::chooseTextColour() {
+    const QColor colour = QColorDialog::getColor(QColor(Qt::black), this, tr("Text Colour"));
+    if (!colour.isValid()) return;
+    StylePatch patch;
+    patch.textColor = static_cast<std::uint32_t>(colour.rgb() & 0xFFFFFF);
+    formatSelection(patch);
+}
+
+void MainWindow::chooseFillColour() {
+    const QColor colour = QColorDialog::getColor(QColor(Qt::white), this, tr("Background Colour"));
+    if (!colour.isValid()) return;
+    StylePatch patch;
+    patch.fillColor = static_cast<std::uint32_t>(colour.rgb() & 0xFFFFFF);
+    formatSelection(patch);
+}
+
+void MainWindow::closeEvent(QCloseEvent* event) {
+    if (!confirmDiscardChanges()) {
+        event->ignore();
+        return;
+    }
+    // Everything is saved or discarded, so the recovery copy is no longer needed.
+    session_->discardRecoveryCopy();
+    event->accept();
 }
 
 bool MainWindow::confirmDiscardChanges() {

@@ -4,6 +4,7 @@
 
 #include <QObject>
 #include <QString>
+#include <QStringList>
 
 #include "tableur/engine/result.h"
 #include "tableur/engine/workbook.h"
@@ -24,7 +25,7 @@ public:
     // The file the workbook was opened from or saved to. Empty for a new workbook.
     QString path() const { return path_; }
 
-    // True when there are edits that are not saved yet.
+    // True when there are edits that are not saved yet, including a recovered workbook that was never saved.
     bool hasUnsavedChanges() const;
 
     // Replaces the current workbook with a new one. Listeners are told before the old workbook is
@@ -37,6 +38,19 @@ public:
     // Saves to a new path. Adds ".ods" when the path has no extension.
     Result<void> saveAs(const QString& file);
 
+    // Recovery copies (FR-F11). Unsaved work is written to the recovery folder; a save removes its copy.
+    // The folder defaults to the application's data folder and can be changed (tests use a temporary one).
+    QString recoveryFolder() const { return recoveryFolder_; }
+    void setRecoveryFolder(const QString& folder);
+    Result<void> writeRecoveryCopy();
+    void discardRecoveryCopy();
+    // Recovery copies that were left behind, newest first.
+    QStringList recoveryFiles() const;
+    // Opens a recovery copy as a workbook that has no file yet and is unsaved. The copy is kept until the
+    // workbook is saved, so a second crash does not lose it.
+    Result<void> recover(const QString& file);
+    void discardRecoveryFiles();
+
 signals:
     void aboutToReplace();
     void replaced();
@@ -46,6 +60,9 @@ private:
 
     std::unique_ptr<Workbook> workbook_;
     QString path_;
+    QString recoveryFolder_;
+    QString recoveryFile_;     // this workbook's copy, a file name inside recoveryFolder_; empty until written
+    bool recovered_ = false;   // the workbook was recovered and has not been saved
 };
 
 }  // namespace tableur::ui

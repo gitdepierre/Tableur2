@@ -9,6 +9,7 @@ class QAction;
 class QLabel;
 class QLineEdit;
 class QTabBar;
+class QTimer;
 
 namespace tableur::ui {
 
@@ -36,6 +37,18 @@ public:
     bool saveDocumentAs();
     void undo();
     void redo();
+    // Starts autosave to recovery copies (FR-F11) and offers to recover left-over work. The application calls
+    // it once the window is shown; tests do not, so they never write to the user's recovery folder.
+    void startRecoveryService();
+    // CSV and TSV (FR-F04, FR-F05). Export writes the current sheet.
+    void importCsv();
+    void exportCsv();
+    // Formatting (FR-S01 to FR-S04) of the selection. Bold and italic toggle from the active cell.
+    void formatSelection(const StylePatch& patch);
+    void toggleBold();
+    void toggleItalic();
+    void chooseTextColour();
+    void chooseFillColour();
 
 protected:
     void closeEvent(QCloseEvent* event) override;
@@ -49,6 +62,9 @@ private:
     // save or discard the changes.
     bool confirmDiscardChanges();
     void showSheet(SheetId sheet);
+    CellStyle activeStyle() const;
+    void offerRecovery();
+    void autosave();
     void refreshSheets();
     void updateCommands();
     void updateStatus();
@@ -63,6 +79,7 @@ private:
     QAction* undoAction_;
     QAction* redoAction_;
     SheetId currentSheet_;
+    QTimer* autosave_;
 };
 
 }  // namespace tableur::ui

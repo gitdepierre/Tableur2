@@ -9,5 +9,6 @@ int main(int argc, char* argv[]) {
 
     tableur::ui::MainWindow window;
     window.show();
+    window.startRecoveryService();
     return QApplication::exec();
 }
