@@ -432,6 +432,14 @@ TEST(View, HidingHeadersGivesTheGridTheWholeWindow) {
     EXPECT_EQ(window.failures, 0);
 }
 
+TEST(View, DarkAppearanceTogglesFromTheViewMenu) {
+    QuietWindow window;
+    EXPECT_FALSE(window.grid()->darkAppearance());
+    menuItem(window, "&View", "&Dark Appearance")->trigger();
+    EXPECT_TRUE(window.grid()->darkAppearance());
+    EXPECT_EQ(window.failures, 0);
+}
+
 TEST(Window, MinimiseAndZoomAreInTheWindowMenu) {
     QuietWindow window;
     // The Window menu is built when it opens, so open it first.

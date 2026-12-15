@@ -4,6 +4,7 @@
 #include <optional>
 
 #include <QAbstractScrollArea>
+#include <QColor>
 #include <QString>
 
 #include "tableur/engine/address.h"
@@ -18,6 +19,14 @@ namespace tableur::ui {
 // The spreadsheet grid. It paints the visible cells of one sheet and reads them from the engine through the
 // public API (ADR-0005, ADR-0018). It selects ranges, edits cells in place, and copies and pastes. It
 // repaints when the engine reports a change.
+// Colours of the grid in each appearance (View > Dark Appearance, FR-U04).
+struct GridPalette {
+    QColor background;
+    QColor gridLine;
+    QColor headerFill;
+    QColor text;  // the default text colour, and the header labels
+};
+
 class GridView : public QAbstractScrollArea {
     Q_OBJECT
 
@@ -59,6 +68,10 @@ public:
     void selectAll();
     // View options (FR-U04). Formulas are shown instead of values; gridlines can be hidden.
     void setShowGridlines(bool show);
+    // Light or dark colours for the grid (View > Dark Appearance, FR-U04). Cells whose text colour is the default
+    // black show the palette's text colour instead.
+    void setDarkAppearance(bool dark);
+    bool darkAppearance() const { return darkAppearance_; }
     // The row and column headers (View > Show Headers). Hidden headers take no space; the grid starts at the edge.
     void setShowHeaders(bool show);
     bool showHeaders() const { return showHeaders_; }
@@ -101,6 +114,8 @@ private:
     QPoint gridPoint(const QPointF& position) const;
     double zoom_ = 1.0;
     bool showHeaders_ = true;
+    bool darkAppearance_ = false;
+    const GridPalette& palette() const;
     void ensureVisible(CellAddress at);
     void moveCursor(int rowStep, int columnStep, bool extend);
     void extendSelectionTo(CellAddress at);

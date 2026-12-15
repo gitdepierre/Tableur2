@@ -59,7 +59,7 @@ Still open. Items marked *engine* need new engine API first.
 | Area | Missing (PRD ref) | Notes |
 |---|---|---|
 | Borders and alignment | Border width, style and colour. Shrink to fit, indent, text rotation, super- and subscript (FR-S01, FR-S04). | *engine*: CellStyle has none of these. Borders are fixed thin black lines. |
-| View | Freeze Panes. Dark appearance (FR-U04). Split Window. | Freeze panes needs the grid to paint and hit-test panes with separate scroll offsets. |
+| View | Freeze Panes. Split Window. | Freeze panes needs the grid to paint and hit-test panes with separate scroll offsets. |
 | Sheets | Tab colour (FR-W01). | |
 | Edit | Delete as a command separate from Clear Contents (FR-U03). Paste Special transposed (FR-E06). | Paste Special values, formulas and formats, and find and replace with match case and whole cell, are done. Fill and sizes over a range are one undo step per row or column. |
 | Export and print | Page headers and footers, and print options other than the system dialog. | PDF, HTML, Markdown and Flat ODS are done. Print and Page Setup are done, one sheet at a time for text exports; the flat ODS export covers the whole workbook. |
@@ -72,6 +72,7 @@ Still open. Items marked *engine* need new engine API first.
 
 | Date | Change |
 |---|---|
+| 2026-12-15 | F12 progress: View > Dark Appearance (grid colours only; the menus and toolbar keep the system look).
 | 2026-12-15 | F12 progress: View > Show Headers.
 | 2026-12-15 | F12 progress: newer files open read-only (FR-F13).
 | 2026-12-15 | F12 progress: regular expressions in find and replace; flat ODS export.

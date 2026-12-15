@@ -372,6 +372,9 @@ MainWindow::MainWindow(QWidget* parent)
     headersAction->setCheckable(true);
     headersAction->setChecked(true);
     connect(headersAction, &QAction::toggled, this, [this](bool shown) { grid_->setShowHeaders(shown); });
+    QAction* darkAction = view->addAction(tr("&Dark Appearance"));
+    darkAction->setCheckable(true);
+    connect(darkAction, &QAction::toggled, this, [this](bool dark) { grid_->setDarkAppearance(dark); });
     QAction* formulasAction = view->addAction(tr("Show &Formulas"));
     formulasAction->setCheckable(true);
     connect(formulasAction, &QAction::toggled, this, [this](bool shown) { grid_->setShowFormulas(shown); });
