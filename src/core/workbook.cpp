@@ -3,6 +3,8 @@
 #include <algorithm>
 #include <cctype>
 #include <cstdint>
+#include <filesystem>
+#include <map>
 #include <optional>
 #include <string_view>
 #include <utility>
@@ -11,6 +13,8 @@
 #include "display.h"
 #include "formula/evaluator.h"
 #include "formula/parser.h"
+#include "io/document_model.h"
+#include "io/ods.h"
 #include "sheet.h"
 
 namespace tableur {
@@ -137,6 +141,9 @@ struct Workbook::Impl : formula::Resolver {
 
     std::vector<SheetEntry> sheets;
     std::uint32_t nextSheetId = 1;
+    std::map<std::string, io::PreservedPart> preserved;  // package parts kept for the next save
+    std::uint64_t revision = 0;       // counts delivered commands
+    std::uint64_t savedRevision = 0;  // the revision last written by save
     std::vector<Snapshot> undoStack;
     std::vector<Snapshot> redoStack;
     std::vector<std::pair<ListenerId, ChangeListener>> listeners;
@@ -380,8 +387,24 @@ struct Workbook::Impl : formula::Resolver {
         deliver(target.structural);
     }
 
+    // Writes the content to an ODS file. Does not change the saved state; callers decide that.
+    Result<void> writeTo(const std::filesystem::path& file) const {
+        io::DocumentRecord document;
+        document.preserved = preserved;
+        for (const SheetEntry& entry : sheets) {
+            io::SheetRecord record;
+            record.name = entry.name;
+            entry.cells.forEach([&](CellAddress at, const StoredCell& cell) {
+                record.cells.push_back(io::CellRecord{at, cell.value, cell.formula});
+            });
+            document.sheets.push_back(std::move(record));
+        }
+        return io::writeOds(file, document);
+    }
+
     // Delivers the collected changes to every listener, then starts a new collection.
     void deliver(bool structural = false) {
+        ++revision;
         changes.structureChanged = structural;
         ChangeSet done = std::move(changes);
         changes = ChangeSet{};
@@ -390,6 +413,41 @@ struct Workbook::Impl : formula::Resolver {
         }
     }
 };
+
+Result<Workbook> Workbook::open(const std::filesystem::path& file) {
+    auto read = io::readOds(file);
+    if (!read) return read.error();
+    io::DocumentRecord document = std::move(read).value();
+    if (document.sheets.empty()) {
+        return EngineError{EngineError::Code::CorruptFile, "the file has no sheets"};
+    }
+
+    auto impl = std::make_unique<Impl>();
+    impl->preserved = std::move(document.preserved);
+    for (io::SheetRecord& sheet : document.sheets) {
+        if (auto ok = impl->checkName(sheet.name, SheetId{0}); !ok) {
+            return EngineError{EngineError::Code::CorruptFile, "a sheet name in the file is not valid"};
+        }
+        Impl::SheetEntry entry{SheetId{impl->nextSheetId++}, sheet.name, Sheet{}};
+        for (io::CellRecord& record : sheet.cells) {
+            StoredCell cell;
+            if (record.formula) {
+                cell.formula = record.formula;
+                cell.dirty = true;
+                cell.input = "=" + formula::printFormula(*record.formula, formula::Syntax::A1);
+                formula::collectReferences(*cell.formula, cell.references);
+            } else {
+                cell.value = record.value;
+                cell.input = displayText(record.value);
+            }
+            entry.cells.set(record.at, std::move(cell));
+        }
+        impl->sheets.push_back(std::move(entry));
+    }
+    impl->recalculate();
+    impl->changes = ChangeSet{};  // opening is not a change
+    return Workbook(std::move(impl));
+}
 
 Result<Workbook> Workbook::create() {
     auto impl = std::make_unique<Impl>();
@@ -529,6 +587,22 @@ bool Workbook::canUndo() const {
 
 bool Workbook::canRedo() const {
     return !impl_->redoStack.empty();
+}
+
+// ---- Saving ---------------------------------------------------------------------------------
+
+Result<void> Workbook::save(const std::filesystem::path& file) {
+    if (auto written = impl_->writeTo(file); !written) return written.error();
+    impl_->savedRevision = impl_->revision;
+    return {};
+}
+
+Result<void> Workbook::saveRecoveryCopy(const std::filesystem::path& file) {
+    return impl_->writeTo(file);
+}
+
+bool Workbook::hasUnsavedChanges() const {
+    return impl_->revision != impl_->savedRevision;
 }
 
 // ---- Change listeners -----------------------------------------------------------------------

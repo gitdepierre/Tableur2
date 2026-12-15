@@ -2,6 +2,7 @@
 add_library(tableur_core STATIC
     address.cpp
     cell_input.cpp
+    date.cpp
     display.cpp
     error.cpp
     formula/ast.cpp
@@ -9,10 +10,14 @@ add_library(tableur_core STATIC
     formula/functions.cpp
     formula/parser.cpp
     formula/printer.cpp
+    io/ods.cpp
+    io/zip_package.cpp
     value.cpp
     version.cpp
     workbook.cpp
 )
+
+target_link_libraries(tableur_core PRIVATE pugixml-static zip)
 
 target_include_directories(tableur_core
     PUBLIC  ${PROJECT_SOURCE_DIR}/include

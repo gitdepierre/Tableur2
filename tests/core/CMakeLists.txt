@@ -8,6 +8,7 @@ add_executable(tableur_core_tests
     display_test.cpp
     formula_test.cpp
     formula_eval_test.cpp
+    ods_test.cpp
 )
 
 target_link_libraries(tableur_core_tests PRIVATE tableur_core GTest::gtest_main)

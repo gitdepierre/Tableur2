@@ -24,7 +24,7 @@ Rules that apply to every milestone:
 | F3 | Formulas | Lexer, parser, evaluator, A1 and OpenFormula syntax, error values, dependency tracking, `#CIRC!`. Core function set (PRD FR-M05). | Done |
 | F4 | Recalculation and change events | Recalculation after edits, `ChangeSet` listeners, incremental updates. | Done |
 | F5 | Undo, redo and structure | Undo and redo owned by the engine (ADR-0018). Insert and delete rows and columns with reference adjustment. | Done |
-| F6 | ODS file format | `save` (atomic), `open`, unknown parts preserved (ADR-0011), recovery copies (FR-F11). Opens in LibreOffice Calc. | Planned |
+| F6 | ODS file format | `save` (atomic), `open`, unknown parts preserved (ADR-0011), recovery copies (FR-F11). Opens in LibreOffice Calc. | Done |
 | F7 | CSV | Import and export, separator, encoding and decimal mark (FR-F04). | Planned |
 | F8 | Styles | `StylePool`, number formats, fonts, colours, alignment (ADR-0016). | Planned |
 | F9 | Fake engine and UI shell | `tests/fakes` fake workbook passing the same contract tests. Qt Widgets window, grid, and menus built on the public API only. | Planned |

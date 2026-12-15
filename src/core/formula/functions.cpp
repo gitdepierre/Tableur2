@@ -11,11 +11,13 @@
 #include <string>
 
 #include "../cell_input.h"
+#include "../date.h"
 #include "../display.h"
 
 namespace tableur::formula {
 namespace {
 
+using dates::civilFromDays;
 using Args = std::vector<Operand>;
 
 CellValue num(double v) { return CellValue::number(v); }
@@ -123,48 +125,6 @@ std::string substrChars(const std::string& s, std::size_t start, std::size_t cou
     const std::size_t from = byteOffset(s, start);
     const std::size_t to = byteOffset(s, start + count);
     return s.substr(from, to - from);
-}
-
-// ---- Date helpers (serial numbers count days from 1899-12-30, as in Calc) --------------------
-
-std::int64_t daysFromCivil(std::int64_t y, unsigned m, unsigned d) {
-    y -= m <= 2 ? 1 : 0;
-    const std::int64_t era = (y >= 0 ? y : y - 399) / 400;
-    const unsigned yoe = static_cast<unsigned>(y - era * 400);
-    const unsigned doy = (153 * (m > 2 ? m - 3 : m + 9) + 2) / 5 + d - 1;
-    const unsigned doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
-    return era * 146097 + static_cast<std::int64_t>(doe) - 719468;
-}
-
-void civilFromDays(std::int64_t z, std::int64_t& y, unsigned& m, unsigned& d) {
-    z += 719468;
-    const std::int64_t era = (z >= 0 ? z : z - 146096) / 146097;
-    const unsigned doe = static_cast<unsigned>(z - era * 146097);
-    const unsigned yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
-    const std::int64_t year = static_cast<std::int64_t>(yoe) + era * 400;
-    const unsigned doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    const unsigned mp = (5 * doy + 2) / 153;
-    d = doy - (153 * mp + 2) / 5 + 1;
-    m = mp < 10 ? mp + 3 : mp - 9;
-    y = year + (m <= 2 ? 1 : 0);
-}
-
-constexpr std::int64_t kSerialEpoch = -25569;  // daysFromCivil(1970,1,1) - daysFromCivil(1899,12,30)
-
-// Serial day number of a date given by its parts. Months and days outside their usual range roll over.
-double serialFromDate(std::int64_t year, std::int64_t month, std::int64_t day) {
-    if (year >= 0 && year < 1900) year += 1900;
-    std::int64_t monthIndex = month - 1;
-    year += monthIndex >= 0 ? monthIndex / 12 : -((11 - monthIndex) / 12);
-    monthIndex = ((monthIndex % 12) + 12) % 12;
-    const std::int64_t days = daysFromCivil(year, static_cast<unsigned>(monthIndex + 1), 1) + (day - 1);
-    return static_cast<double>(days - (daysFromCivil(1970, 1, 1) + kSerialEpoch));
-}
-
-// Calendar parts of a serial day number (the time of day is ignored).
-void dateFromSerial(double serial, std::int64_t& year, unsigned& month, unsigned& day) {
-    const std::int64_t days = static_cast<std::int64_t>(std::floor(serial));
-    civilFromDays(days + daysFromCivil(1970, 1, 1) + kSerialEpoch, year, month, day);
 }
 
 // ---- Functions -------------------------------------------------------------------------------
@@ -478,7 +438,7 @@ double currentSerial(bool withTime) {
     const std::time_t now = std::time(nullptr);
     std::tm local{};
     localtime_r(&now, &local);
-    const double day = serialFromDate(local.tm_year + 1900, local.tm_mon + 1, local.tm_mday);
+    const double day = dates::serialFromDate(local.tm_year + 1900, local.tm_mon + 1, local.tm_mday);
     if (!withTime) return day;
     return day + (local.tm_hour * 3600.0 + local.tm_min * 60.0 + local.tm_sec) / 86400.0;
 }
@@ -502,7 +462,7 @@ CellValue fnDate(const Args& args, Evaluator& ev) {
     if (!m) return error;
     const auto d = integerArg(args, 2, ev, error);
     if (!d) return error;
-    return num(serialFromDate(*y, *m, *d));
+    return num(dates::serialFromDate(*y, *m, *d));
 }
 
 // YEAR, MONTH and DAY take a serial number and return one part of its date.
@@ -514,7 +474,7 @@ CellValue datePart(const Args& args, Evaluator& ev, int part) {
     if (*serial < 0.0) return err(ErrorValue::Num);
     std::int64_t year;
     unsigned month, day;
-    dateFromSerial(*serial, year, month, day);
+    dates::dateFromSerial(*serial, year, month, day);
     return num(part == 0 ? static_cast<double>(year) : part == 1 ? month : day);
 }
 

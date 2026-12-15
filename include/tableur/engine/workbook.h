@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstdint>
+#include <filesystem>
 #include <functional>
 #include <memory>
 #include <string>
@@ -56,6 +57,10 @@ public:
     // Creates a workbook with one sheet named "Sheet1" (FR-F01).
     static Result<Workbook> create();
 
+    // Opens an ODS file (FR-F02). Formulas are recalculated on open (ADR-0010). Returns CorruptFile,
+    // UnsupportedVersion (FR-F13) or IoFailed. Parts Tableur does not understand are kept (ADR-0011).
+    static Result<Workbook> open(const std::filesystem::path& file);
+
     ~Workbook();
     Workbook(Workbook&&) noexcept;
     Workbook& operator=(Workbook&&) noexcept;
@@ -83,6 +88,12 @@ public:
     Result<void> deleteRows(SheetId sheet, std::uint32_t at, std::uint32_t count);
     Result<void> insertColumns(SheetId sheet, std::uint16_t at, std::uint16_t count);
     Result<void> deleteColumns(SheetId sheet, std::uint16_t at, std::uint16_t count);
+
+    // Saving and recovery (FR-F03, FR-F11). Save writes atomically. A recovery copy is written
+    // to the given file and does not change the saved state.
+    Result<void> save(const std::filesystem::path& file);
+    Result<void> saveRecoveryCopy(const std::filesystem::path& file);
+    bool hasUnsavedChanges() const;
 
     // Undo and redo (FR-E04). Every successful command adds one entry. The history is in memory.
     Result<void> undo();
