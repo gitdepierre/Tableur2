@@ -1,6 +1,7 @@
 #include "grid_view.h"
 
 #include <algorithm>
+#include <cstdlib>
 #include <map>
 
 #include <QClipboard>
@@ -275,6 +276,17 @@ void GridView::paintEvent(QPaintEvent*) {
     painter.restore();
 
     paintHeaders(painter, firstColumn, lastColumn, firstRow, lastRow);
+
+    // While a column or row is being resized, a guide line shows where its edge will be.
+    if (resizeKind_ != ResizeKind::None) {
+        const int guide = resizePointer_;
+        painter.setPen(QPen(kSelection, 1));
+        if (resizeKind_ == ResizeKind::Column) {
+            painter.drawLine(guide, 0, guide, viewport()->height());
+        } else {
+            painter.drawLine(0, guide, viewport()->width(), guide);
+        }
+    }
 }
 
 void GridView::paintCells(QPainter& painter, int firstColumn, int lastColumn, int firstRow, int lastRow) const {
@@ -391,9 +403,66 @@ std::optional<CellAddress> cellUnder(const GridGeometry& geometry, const QPoint&
 
 }  // namespace
 
+// Starts a resize when the press is on the edge of a column header or a row header (within a few pixels).
+bool GridView::startResize(const QPoint& point) {
+    constexpr int kGrip = 4;
+    if (!book_) return false;
+    const int offsetX = horizontalScrollBar()->value();
+    const int offsetY = verticalScrollBar()->value();
+    if (point.y() < GridGeometry::kHeaderHeight && point.x() >= GridGeometry::kHeaderWidth) {
+        // The edge belongs to the column on its left: near a column's start, that is the previous column.
+        const std::int64_t position = point.x() - GridGeometry::kHeaderWidth + offsetX;
+        std::uint16_t column = static_cast<std::uint16_t>(geometry_.columnAt(position));
+        if (column > 0 && position - geometry_.columnLeft(column) <= kGrip) column = static_cast<std::uint16_t>(column - 1);
+        const int edge = GridGeometry::kHeaderWidth + geometry_.columnLeft(column) + geometry_.columnWidth(column) - offsetX;
+        if (std::abs(point.x() - edge) > kGrip) return false;
+        resizeKind_ = ResizeKind::Column;
+        resizeIndex_ = column;
+        resizeSize_ = geometry_.columnWidth(column);
+        resizeStart_ = point.x();
+        resizePointer_ = point.x();
+        return true;
+    }
+    if (point.x() < GridGeometry::kHeaderWidth && point.y() >= GridGeometry::kHeaderHeight) {
+        const std::int64_t position = point.y() - GridGeometry::kHeaderHeight + offsetY;
+        std::uint32_t row = geometry_.rowAt(position);
+        if (row > 0 && position - geometry_.rowTop(row) <= kGrip) row -= 1;
+        const int edge = GridGeometry::kHeaderHeight + geometry_.rowTop(row) + geometry_.rowHeight(row) - offsetY;
+        if (std::abs(point.y() - edge) > kGrip) return false;
+        resizeKind_ = ResizeKind::Row;
+        resizeIndex_ = row;
+        resizeSize_ = geometry_.rowHeight(row);
+        resizeStart_ = point.y();
+        resizePointer_ = point.y();
+        return true;
+    }
+    return false;
+}
+
+// Sets the size from the drag distance. Sizes outside the allowed range are clamped by the engine's limits.
+void GridView::finishResize() {
+    const bool columns = resizeKind_ == ResizeKind::Column;
+    const int size = std::max(1, resizeSize_ + (resizePointer_ - resizeStart_));
+    resizeKind_ = ResizeKind::None;
+    viewport()->update();
+    if (!book_) return;
+    if (columns) {
+        const auto width = static_cast<std::uint32_t>(std::clamp<int>(size, static_cast<int>(kMinColumnWidth), static_cast<int>(kMaxColumnWidth)));
+        if (auto set = book_->setColumnWidth(sheet_, static_cast<std::uint16_t>(resizeIndex_), width); !set) {
+            emit commandFailed(tr("Column width"), set.error());
+        }
+    } else {
+        const auto height = static_cast<std::uint32_t>(std::clamp<int>(size, static_cast<int>(kMinRowHeight), static_cast<int>(kMaxRowHeight)));
+        if (auto set = book_->setRowHeight(sheet_, resizeIndex_, height); !set) {
+            emit commandFailed(tr("Row height"), set.error());
+        }
+    }
+}
+
 void GridView::mousePressEvent(QMouseEvent* event) {
     setFocus();
     if (editing_ && !commitEdit()) return;
+    if (event->button() == Qt::LeftButton && startResize(event->position().toPoint())) return;
     const auto cell = cellUnder(geometry_, event->position().toPoint(), horizontalScrollBar()->value(), verticalScrollBar()->value());
     if (!cell) return;
     if (event->modifiers() & Qt::ShiftModifier) {
@@ -405,12 +474,22 @@ void GridView::mousePressEvent(QMouseEvent* event) {
 }
 
 void GridView::mouseMoveEvent(QMouseEvent* event) {
+    if (resizeKind_ != ResizeKind::None) {
+        const QPoint point = event->position().toPoint();
+        resizePointer_ = resizeKind_ == ResizeKind::Column ? point.x() : point.y();
+        viewport()->update();
+        return;
+    }
     if (!dragging_ || !(event->buttons() & Qt::LeftButton)) return;
     const auto cell = cellUnder(geometry_, event->position().toPoint(), horizontalScrollBar()->value(), verticalScrollBar()->value());
     if (cell) extendSelectionTo(*cell);
 }
 
 void GridView::mouseReleaseEvent(QMouseEvent*) {
+    if (resizeKind_ != ResizeKind::None) {
+        finishResize();
+        return;
+    }
     dragging_ = false;
 }
 

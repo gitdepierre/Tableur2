@@ -51,7 +51,7 @@ All; insert and delete rows and columns; Go to Cell; status bar summary (FR-U12)
 Window list (FR-W03, FR-U05); Open Recent (FR-F12); Close; Save a Copy; Full Screen; Find and Find Next; Show
 Gridlines and Show Formulas; Fill Down and Fill Right; Clear Formats; backup copies before a save (FR-F10, the last
 five kept); font family and size, underline, strikethrough and wrap text (FR-S01, FR-S04, partly); column widths and
-row heights set by value (FR-S11, partly); thin borders on the cell edges (FR-S01, partly); hidden rows and columns,
+row heights set by value and by dragging the header edge (FR-S11, partly); thin borders on the cell edges (FR-S01, partly); hidden rows and columns,
 which the cursor skips (FR-E12).
 
 Still open. Items marked *engine* need new engine API first.
@@ -59,7 +59,7 @@ Still open. Items marked *engine* need new engine API first.
 | Area | Missing (PRD ref) | Notes |
 |---|---|---|
 | Borders and alignment | Border width, style and colour. Vertical alignment, shrink to fit, indent, text rotation, super- and subscript (FR-S01, FR-S04). | *engine*: CellStyle has none of these. Borders are fixed thin black lines. |
-| Layout | Drag to resize columns and rows, and auto-fit on double-click (FR-S11). | Typed sizes exist. |
+| Layout | Auto-fit on double-click of a header edge (FR-S11). | Needs the engine to report a column's last used row. Dragging and typed sizes exist. |
 | View | Zoom 10% to 400% (FR-P05). Freeze Panes. Show Headers. Dark appearance (FR-U04). Split Window. | Show Headers needs the grid to take the header size as a value. |
 | Sheets | Reorder, duplicate, hide and unhide sheets, tab colour, rename by double-click (FR-W01). | *engine*: no sheet copy or hide. |
 | Edit | Paste Special. Delete (as a separate command from Clear Contents). Find and Replace (FR-E08). | Fill, and sizes over a range, are one undo step per row or column. |

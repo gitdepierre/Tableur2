@@ -12,10 +12,12 @@
 #include <QMetaObject>
 #include <QStatusBar>
 #include <QTest>
+#include <QScrollBar>
 #include <QTabBar>
 #include <QToolBar>
 
 #include "ui/document_session.h"
+#include "ui/grid/grid_geometry.h"
 #include "ui/grid/grid_view.h"
 
 namespace tableur::ui {
@@ -324,6 +326,19 @@ TEST(Layout, HiddenRowsAreSkippedByTheCursorAndCanBeShown) {
     window.setRowsHiddenInSelection(false);
     const SheetId sheet = window.session()->workbook()->sheets().front().id;
     EXPECT_TRUE(window.session()->workbook()->hiddenRows(sheet).value().empty());
+}
+
+TEST(Layout, DraggingAColumnEdgeResizesTheColumn) {
+    QuietWindow window;
+    window.show();
+    window.grid()->setCurrentCell(CellAddress{0, 0});
+    // Column B's right edge in the header: header height is 24, so press at y = 10.
+    const int edge = GridGeometry::kHeaderWidth + GridGeometry::kCellWidth * 2 - window.grid()->horizontalScrollBar()->value();
+    QTest::mousePress(window.grid()->viewport(), Qt::LeftButton, Qt::NoModifier, QPoint(edge, 10));
+    QTest::mouseMove(window.grid()->viewport(), QPoint(edge + 40, 10));
+    QTest::mouseRelease(window.grid()->viewport(), Qt::LeftButton, Qt::NoModifier, QPoint(edge + 40, 10));
+    EXPECT_EQ(window.grid()->columnPixelWidth(1), GridGeometry::kCellWidth + 40);
+    EXPECT_EQ(window.failures, 0);
 }
 
 TEST(Window, MinimiseAndZoomAreInTheWindowMenu) {

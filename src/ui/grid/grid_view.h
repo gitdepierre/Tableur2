@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cstdint>
 #include <optional>
 
 #include <QAbstractScrollArea>
@@ -103,6 +104,16 @@ private:
     std::optional<ListenerId> listener_;
     CellAddress current_;
     CellAddress anchor_;          // the other corner of the selection; equal to current_ when one cell is selected
+    // Dragging a column or row edge in the headers to resize it. The new size is set when the mouse is released.
+    enum class ResizeKind { None, Column, Row };
+    ResizeKind resizeKind_ = ResizeKind::None;
+    std::uint32_t resizeIndex_ = 0;
+    int resizeStart_ = 0;   // pointer position when the drag started
+    int resizeSize_ = 0;    // size when the drag started
+    int resizePointer_ = 0; // pointer position now, drawn as a guide line
+    bool startResize(const QPoint& point);
+    void finishResize();
+
     bool dragging_ = false;
 
     bool editing_ = false;
