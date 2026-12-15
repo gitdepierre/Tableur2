@@ -5,6 +5,7 @@ set(CMAKE_AUTOMOC ON)
 add_library(tableur_ui STATIC
     csv_options_dialog.cpp
     document_session.cpp
+    grid/grid_geometry.cpp
     grid/grid_view.cpp
     main_window.cpp
 )

@@ -46,31 +46,33 @@ are planned when P1 is done.
 
 ## 3. F12: P1 gaps still open
 
-Done in F12 so far: toolbar (FR-U07, FR-U08), View, Window and Sheet menus with sheet add, rename and delete,
-Select All, insert and delete rows and columns, Go to Cell, status bar summary (FR-U12), one window per document
-with the Window list (FR-W03, FR-U05), Open Recent (FR-F12), Close, Save a Copy, Full Screen, Find and Find Next,
-Show Gridlines and Show Formulas, Fill Down and Fill Right, Clear Formats, backup copies before a save (FR-F10,
-the last five kept).
+Done in F12 so far: toolbar (FR-U07, FR-U08); View, Window and Sheet menus with sheet add, rename and delete; Select
+All; insert and delete rows and columns; Go to Cell; status bar summary (FR-U12); one window per document with the
+Window list (FR-W03, FR-U05); Open Recent (FR-F12); Close; Save a Copy; Full Screen; Find and Find Next; Show
+Gridlines and Show Formulas; Fill Down and Fill Right; Clear Formats; backup copies before a save (FR-F10, the last
+five kept); font family and size, underline, strikethrough and wrap text (FR-S01, FR-S04, partly); column widths and
+row heights set by value (FR-S11, partly).
 
 Still open. Items marked *engine* need new engine API first.
 
 | Area | Missing (PRD ref) | Notes |
 |---|---|---|
-| Fonts and text | Font family and size, underline, strikethrough, super- and subscript (FR-S01). Borders, wrap text, vertical alignment (FR-S04). | *engine*: CellStyle has none of these. Toolbar buttons follow. |
-| Layout | Column width and row height, by dragging or typing, with auto-fit (FR-S11). Hide and show rows and columns (FR-E12). | *engine*: sizes are not stored. The grid uses fixed sizes. |
-| View | Zoom 10% to 400% (FR-P05). Freeze Panes. Show Headers. Dark appearance (FR-U04). Split Window. | Show Headers needs the grid geometry to take the header size as a value. |
+| Borders and alignment | Borders, vertical alignment, shrink to fit, indent, text rotation, super- and subscript (FR-S01, FR-S04). | *engine*: CellStyle has none of these. |
+| Layout | Drag to resize columns and rows, and auto-fit on double-click (FR-S11). Hide and show rows and columns (FR-E12). | Typed sizes exist. Hiding needs engine support. |
+| View | Zoom 10% to 400% (FR-P05). Freeze Panes. Show Headers. Dark appearance (FR-U04). Split Window. | Show Headers needs the grid to take the header size as a value. |
 | Sheets | Reorder, duplicate, hide and unhide sheets, tab colour, rename by double-click (FR-W01). | *engine*: no sheet copy or hide. |
-| Edit | Paste Special. Delete (as a separate command from Clear Contents). Find and Replace (FR-E08). | Fill is one undo step per row or column, not one per fill. |
+| Edit | Paste Special. Delete (as a separate command from Clear Contents). Find and Replace (FR-E08). | Fill, and sizes over a range, are one undo step per row or column. |
 | Export and print | Export PDF, HTML, Markdown, Flat ODS (FR-U02). Print and Page Setup. | |
-| Documents | Document properties (FR-W04). Save recovery interval setting and backup count setting (FR-F10, FR-F11). | |
+| Documents | Document properties (FR-W04). Settings for the recovery interval and the backup count (FR-F10, FR-F11). | |
 | Input | Dates and times, and locale-aware number input (FR-E01). | *engine*: date formats. |
 | Files | Warning for a newer or partly supported file (FR-F13, FR-F14). | |
 | Formulas | The full core function set (FR-M05) is not confirmed in the UI. | Check |
-| Checks | Flow 2 (LibreOffice) and the `v0.1.0` tag. | |
+| Checks | Flow 2 (LibreOffice) and the `v0.1.0` tag. Font names are not declared in the ODS file, so LibreOffice may substitute them. | |
 
 ## 4. Change log
 
 | Date | Change |
 |---|---|
+| 2026-12-15 | F12 progress: text properties, column widths and row heights (engine and UI), find, windows, backups. |
 | 2026-12-15 | F12 added: P1 requirements not covered by F0 to F11 (section 3). The toolbar, View, Window and Sheet menus, and Select All were added. |
 | 2026-12-15 | Fresh start. Old code and roadmap removed (kept in git history). Libraries and build configuration kept. Draft roadmap written. |

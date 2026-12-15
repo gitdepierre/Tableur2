@@ -101,7 +101,9 @@ void GridView::attach(Workbook* book, SheetId sheet) {
     detach();
     book_ = book;
     sheet_ = sheet;
+    refreshGeometry();
     listener_ = book_->addChangeListener([this](const ChangeSet&) {
+        refreshGeometry();
         viewport()->update();
         emit workbookChanged();
     });
@@ -109,11 +111,23 @@ void GridView::attach(Workbook* book, SheetId sheet) {
     viewport()->update();
 }
 
+// Column widths and row heights can change with any edit, so the layout is read again after each change.
+void GridView::refreshGeometry() {
+    if (!book_) {
+        geometry_ = GridGeometry{};
+        return;
+    }
+    const auto columns = book_->columnWidths(sheet_);
+    const auto rows = book_->rowHeights(sheet_);
+    geometry_ = GridGeometry(columns ? columns.value() : std::vector<AxisSize>{}, rows ? rows.value() : std::vector<AxisSize>{});
+}
+
 void GridView::detach() {
     if (editing_) cancelEdit();
     if (book_ && listener_) book_->removeChangeListener(*listener_);
     listener_.reset();
     book_ = nullptr;
+    geometry_ = GridGeometry{};
 }
 
 RangeAddress GridView::selection() const {
@@ -194,14 +208,14 @@ void GridView::extendSelectionTo(CellAddress at) {
 void GridView::updateScrollBars() {
     const int availableWidth = std::max(0, viewport()->width() - GridGeometry::kHeaderWidth);
     const int availableHeight = std::max(0, viewport()->height() - GridGeometry::kHeaderHeight);
-    horizontalScrollBar()->setRange(0, std::max(0, GridGeometry::contentWidth() - availableWidth));
+    horizontalScrollBar()->setRange(0, std::max(0, geometry_.contentWidth() - availableWidth));
     horizontalScrollBar()->setPageStep(availableWidth);
-    verticalScrollBar()->setRange(0, std::max(0, GridGeometry::contentHeight() - availableHeight));
+    verticalScrollBar()->setRange(0, std::max(0, geometry_.contentHeight() - availableHeight));
     verticalScrollBar()->setPageStep(availableHeight);
 }
 
 void GridView::ensureVisible(CellAddress at) {
-    const GridGeometry::Rect rect = GridGeometry::cellRect(at);
+    const GridGeometry::Rect rect = geometry_.cellRect(at);
     const int availableWidth = viewport()->width() - GridGeometry::kHeaderWidth;
     const int availableHeight = viewport()->height() - GridGeometry::kHeaderHeight;
     QScrollBar* h = horizontalScrollBar();
@@ -222,10 +236,10 @@ void GridView::paintEvent(QPaintEvent*) {
     const int availableHeight = std::max(0, viewport()->height() - GridGeometry::kHeaderHeight);
     const int offsetX = horizontalScrollBar()->value();
     const int offsetY = verticalScrollBar()->value();
-    const int firstColumn = offsetX / GridGeometry::kCellWidth;
-    const int lastColumn = std::min<int>(kMaxColumns - 1, (offsetX + availableWidth) / GridGeometry::kCellWidth);
-    const int firstRow = offsetY / GridGeometry::kCellHeight;
-    const int lastRow = std::min<int>(static_cast<int>(kMaxRows) - 1, (offsetY + availableHeight) / GridGeometry::kCellHeight);
+    const int firstColumn = static_cast<int>(geometry_.columnAt(offsetX));
+    const int lastColumn = static_cast<int>(geometry_.columnAt(static_cast<std::int64_t>(offsetX) + availableWidth));
+    const int firstRow = static_cast<int>(geometry_.rowAt(offsetY));
+    const int lastRow = static_cast<int>(geometry_.rowAt(static_cast<std::int64_t>(offsetY) + availableHeight));
 
     painter.save();
     painter.setClipRect(QRect(GridGeometry::kHeaderWidth, GridGeometry::kHeaderHeight, availableWidth, availableHeight));
@@ -251,7 +265,7 @@ void GridView::paintCells(QPainter& painter, int firstColumn, int lastColumn, in
     for (int row = firstRow; row <= lastRow; ++row) {
         for (int column = firstColumn; column <= lastColumn; ++column) {
             const CellAddress at{static_cast<std::uint32_t>(row), static_cast<std::uint16_t>(column)};
-            const GridGeometry::Rect rect = GridGeometry::cellRect(at);
+            const GridGeometry::Rect rect = geometry_.cellRect(at);
             const QRect screen(GridGeometry::kHeaderWidth + rect.x - offsetX, GridGeometry::kHeaderHeight + rect.y - offsetY,
                                rect.width, rect.height);
             if (showGridlines_) painter.drawRect(screen.adjusted(0, 0, -1, -1));
@@ -287,7 +301,7 @@ void GridView::paintCells(QPainter& painter, int firstColumn, int lastColumn, in
     // The active cell has a heavier outline, when it is on screen.
     if (current_.row >= static_cast<std::uint32_t>(firstRow) && current_.row <= static_cast<std::uint32_t>(lastRow) &&
         current_.column >= firstColumn && current_.column <= lastColumn) {
-        const GridGeometry::Rect rect = GridGeometry::cellRect(current_);
+        const GridGeometry::Rect rect = geometry_.cellRect(current_);
         painter.setPen(QPen(kSelection, 2));
         painter.drawRect(QRect(GridGeometry::kHeaderWidth + rect.x - offsetX, GridGeometry::kHeaderHeight + rect.y - offsetY,
                                rect.width, rect.height).adjusted(1, 1, -2, -2));
@@ -303,15 +317,15 @@ void GridView::paintHeaders(QPainter& painter, int firstColumn, int lastColumn, 
     painter.fillRect(QRect(0, 0, viewport()->width(), GridGeometry::kHeaderHeight), kHeaderFill);
     painter.fillRect(QRect(0, 0, GridGeometry::kHeaderWidth, viewport()->height()), kHeaderFill);
     for (int column = firstColumn; column <= lastColumn; ++column) {
-        const int x = GridGeometry::kHeaderWidth + GridGeometry::columnLeft(static_cast<std::uint16_t>(column)) - offsetX;
-        const QRect cell(x, 0, GridGeometry::kCellWidth, GridGeometry::kHeaderHeight);
+        const int x = GridGeometry::kHeaderWidth + geometry_.columnLeft(static_cast<std::uint16_t>(column)) - offsetX;
+        const QRect cell(x, 0, geometry_.columnWidth(static_cast<std::uint16_t>(column)), GridGeometry::kHeaderHeight);
         const bool active = column >= selection().first.column && column <= selection().last.column;
         painter.setPen(active ? kSelection : Qt::black);
         painter.drawText(cell, Qt::AlignCenter, columnLabel(static_cast<std::uint16_t>(column)));
     }
     for (int row = firstRow; row <= lastRow; ++row) {
-        const int y = GridGeometry::kHeaderHeight + GridGeometry::rowTop(static_cast<std::uint32_t>(row)) - offsetY;
-        const QRect cell(0, y, GridGeometry::kHeaderWidth, GridGeometry::kCellHeight);
+        const int y = GridGeometry::kHeaderHeight + geometry_.rowTop(static_cast<std::uint32_t>(row)) - offsetY;
+        const QRect cell(0, y, GridGeometry::kHeaderWidth, geometry_.rowHeight(static_cast<std::uint32_t>(row)));
         const bool active = static_cast<std::uint32_t>(row) >= selection().first.row &&
                             static_cast<std::uint32_t>(row) <= selection().last.row;
         painter.setPen(active ? kSelection : Qt::black);
@@ -333,10 +347,9 @@ void GridView::resizeEvent(QResizeEvent* event) {
 namespace {
 
 // The cell under a point of the viewport, or nothing on the headers or outside the sheet.
-std::optional<CellAddress> cellUnder(const QPoint& point, int offsetX, int offsetY) {
+std::optional<CellAddress> cellUnder(const GridGeometry& geometry, const QPoint& point, int offsetX, int offsetY) {
     if (point.x() < GridGeometry::kHeaderWidth || point.y() < GridGeometry::kHeaderHeight) return std::nullopt;
-    return GridGeometry::cellAt(point.x() - GridGeometry::kHeaderWidth + offsetX,
-                                point.y() - GridGeometry::kHeaderHeight + offsetY);
+    return geometry.cellAt(point.x() - GridGeometry::kHeaderWidth + offsetX, point.y() - GridGeometry::kHeaderHeight + offsetY);
 }
 
 }  // namespace
@@ -344,7 +357,7 @@ std::optional<CellAddress> cellUnder(const QPoint& point, int offsetX, int offse
 void GridView::mousePressEvent(QMouseEvent* event) {
     setFocus();
     if (editing_ && !commitEdit()) return;
-    const auto cell = cellUnder(event->position().toPoint(), horizontalScrollBar()->value(), verticalScrollBar()->value());
+    const auto cell = cellUnder(geometry_, event->position().toPoint(), horizontalScrollBar()->value(), verticalScrollBar()->value());
     if (!cell) return;
     if (event->modifiers() & Qt::ShiftModifier) {
         extendSelectionTo(*cell);
@@ -356,7 +369,7 @@ void GridView::mousePressEvent(QMouseEvent* event) {
 
 void GridView::mouseMoveEvent(QMouseEvent* event) {
     if (!dragging_ || !(event->buttons() & Qt::LeftButton)) return;
-    const auto cell = cellUnder(event->position().toPoint(), horizontalScrollBar()->value(), verticalScrollBar()->value());
+    const auto cell = cellUnder(geometry_, event->position().toPoint(), horizontalScrollBar()->value(), verticalScrollBar()->value());
     if (cell) extendSelectionTo(*cell);
 }
 
@@ -365,7 +378,7 @@ void GridView::mouseReleaseEvent(QMouseEvent*) {
 }
 
 void GridView::mouseDoubleClickEvent(QMouseEvent* event) {
-    const auto cell = cellUnder(event->position().toPoint(), horizontalScrollBar()->value(), verticalScrollBar()->value());
+    const auto cell = cellUnder(geometry_, event->position().toPoint(), horizontalScrollBar()->value(), verticalScrollBar()->value());
     if (!cell) return;
     setCurrentCell(*cell);
     startEditing();
@@ -508,7 +521,7 @@ void GridView::finishEditing() {
 
 void GridView::updateEditorGeometry() {
     if (!editor_ || !editing_) return;
-    const GridGeometry::Rect rect = GridGeometry::cellRect(editCell_);
+    const GridGeometry::Rect rect = geometry_.cellRect(editCell_);
     editor_->setGeometry(GridGeometry::kHeaderWidth + rect.x - horizontalScrollBar()->value(),
                          GridGeometry::kHeaderHeight + rect.y - verticalScrollBar()->value(), rect.width, rect.height);
 }

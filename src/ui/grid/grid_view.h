@@ -8,6 +8,7 @@
 #include "tableur/engine/address.h"
 #include "tableur/engine/result.h"
 #include "tableur/engine/workbook.h"
+#include "grid_geometry.h"
 
 class QLineEdit;
 
@@ -55,6 +56,8 @@ public:
     void selectAll();
     // View options (FR-U04). Formulas are shown instead of values; gridlines can be hidden.
     void setShowGridlines(bool show);
+    // The width of a column on screen, in pixels at 100% zoom.
+    int columnPixelWidth(std::uint16_t column) const { return geometry_.columnWidth(column); }
     void setShowFormulas(bool show);
     // Selects a range, with its first cell as the active cell.
     void selectRange(RangeAddress area);
@@ -90,6 +93,8 @@ private:
     void reportFailure(const QString& action, const EngineError& error);
 
     Workbook* book_ = nullptr;
+    GridGeometry geometry_;  // the sizes of the attached sheet's columns and rows
+    void refreshGeometry();
     bool showGridlines_ = true;
     bool showFormulas_ = false;
     SheetId sheet_;

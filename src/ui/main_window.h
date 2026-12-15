@@ -77,6 +77,11 @@ public:
     void clearFormats();
     void setFontFamily(const QString& family);
     void setFontSize(int points);
+    // Column widths and row heights of the selected columns and rows (FR-S11). Each column or row is its own undo step.
+    void setColumnWidthForSelection(std::uint32_t width);
+    void setRowHeightForSelection(std::uint32_t height);
+    void chooseColumnWidth();
+    void chooseRowHeight();
     // Sets the text Find Next searches for, without asking (used by tests).
     void setFindTextForTest(const QString& text) { findText_ = text; }
     // Go to cell (FR-P06): selects a cell or range written in A1 notation.

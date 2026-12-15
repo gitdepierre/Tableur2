@@ -224,6 +224,10 @@ MainWindow::MainWindow(QWidget* parent)
         formatSelection(patch);
     });
     format->addSeparator();
+    format->addSeparator();
+    addCommand(format, tr("Column &Width..."), QKeySequence(), [this] { chooseColumnWidth(); });
+    addCommand(format, tr("Row &Height..."), QKeySequence(), [this] { chooseRowHeight(); });
+    format->addSeparator();
     addCommand(format, tr("&Clear Formatting"), QKeySequence(), [this] {
         StylePatch patch;
         patch.bold = false;
@@ -768,6 +772,44 @@ void MainWindow::setFontFamily(const QString& family) {
     StylePatch patch;
     patch.fontFamily = family.toStdString();
     formatSelection(patch);
+}
+
+void MainWindow::setColumnWidthForSelection(std::uint32_t width) {
+    if (!session_->workbook() || (grid_->isEditing() && !grid_->commitEdit())) return;
+    const RangeAddress area = grid_->selection();
+    for (std::uint32_t column = area.first.column; column <= area.last.column; ++column) {
+        if (auto set = session_->workbook()->setColumnWidth(currentSheet_, static_cast<std::uint16_t>(column), width); !set) {
+            reportError(tr("Column width"), set.error());
+            return;
+        }
+    }
+}
+
+void MainWindow::setRowHeightForSelection(std::uint32_t height) {
+    if (!session_->workbook() || (grid_->isEditing() && !grid_->commitEdit())) return;
+    const RangeAddress area = grid_->selection();
+    for (std::uint32_t row = area.first.row; row <= area.last.row; ++row) {
+        if (auto set = session_->workbook()->setRowHeight(currentSheet_, row, height); !set) {
+            reportError(tr("Row height"), set.error());
+            return;
+        }
+    }
+}
+
+void MainWindow::chooseColumnWidth() {
+    if (!session_->workbook()) return;
+    bool ok = false;
+    const int width = QInputDialog::getInt(this, tr("Column Width"), tr("Width in pixels:"), static_cast<int>(kDefaultColumnWidth),
+                                           static_cast<int>(kMinColumnWidth), static_cast<int>(kMaxColumnWidth), 1, &ok);
+    if (ok) setColumnWidthForSelection(static_cast<std::uint32_t>(width));
+}
+
+void MainWindow::chooseRowHeight() {
+    if (!session_->workbook()) return;
+    bool ok = false;
+    const int height = QInputDialog::getInt(this, tr("Row Height"), tr("Height in pixels:"), static_cast<int>(kDefaultRowHeight),
+                                            static_cast<int>(kMinRowHeight), static_cast<int>(kMaxRowHeight), 1, &ok);
+    if (ok) setRowHeightForSelection(static_cast<std::uint32_t>(height));
 }
 
 void MainWindow::setFontSize(int points) {

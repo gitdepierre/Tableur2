@@ -1,20 +1,24 @@
 #pragma once
 
+#include <cstdint>
+#include <map>
 #include <optional>
+#include <vector>
 
 #include "tableur/engine/address.h"
+#include "tableur/engine/workbook.h"
 
 namespace tableur::ui {
 
 // Pixel layout of the grid. It has no Qt types, so it can be tested without a display (ADR-0005).
-// Every column has the same width and every row the same height. Column and row sizes that the user
-// can change are not part of F9.
+// Columns and rows have the default size unless the sheet sets another (FR-S11). Positions are found from the
+// default size and the sizes that differ from it, so a sheet with few custom sizes is cheap to lay out.
 class GridGeometry {
 public:
     static constexpr int kHeaderWidth = 56;   // row numbers
     static constexpr int kHeaderHeight = 24;  // column letters
-    static constexpr int kCellWidth = 96;
-    static constexpr int kCellHeight = 24;
+    static constexpr int kCellWidth = static_cast<int>(kDefaultColumnWidth);  // the default column width
+    static constexpr int kCellHeight = static_cast<int>(kDefaultRowHeight);   // the default row height
 
     struct Rect {
         int x = 0;
@@ -23,27 +27,35 @@ public:
         int height = 0;
     };
 
-    // Position of a cell's top-left corner in the content coordinates, which start below and right of
-    // the headers.
-    static int columnLeft(std::uint16_t column) { return column * kCellWidth; }
-    static int rowTop(std::uint32_t row) { return static_cast<int>(row) * kCellHeight; }
+    // The default layout: every column and row has the default size.
+    GridGeometry() = default;
+    GridGeometry(const std::vector<AxisSize>& columns, const std::vector<AxisSize>& rows);
 
-    // Total size of the content. The sheet limits make it fit in an int.
-    static int contentWidth() { return kMaxColumns * kCellWidth; }
-    static int contentHeight() { return static_cast<int>(kMaxRows) * kCellHeight; }
+    int columnWidth(std::uint16_t column) const;
+    int rowHeight(std::uint32_t row) const;
+
+    // Position of a cell's top-left corner in the content coordinates, which start below and right of the headers.
+    int columnLeft(std::uint16_t column) const;
+    int rowTop(std::uint32_t row) const;
+
+    // Total size of the content. The sheet limits make it fit in a 64-bit integer; it is an int for Qt.
+    int contentWidth() const;
+    int contentHeight() const;
+
+    // The column or row under a position in content coordinates. Positions past the sheet give the last one.
+    std::uint32_t columnAt(std::int64_t x) const;
+    std::uint32_t rowAt(std::int64_t y) const;
 
     // The cell under a point in content coordinates, or nothing when the point is outside the sheet.
-    static std::optional<CellAddress> cellAt(int x, int y) {
-        if (x < 0 || y < 0) return std::nullopt;
-        const auto column = x / kCellWidth;
-        const auto row = y / kCellHeight;
-        if (column >= kMaxColumns || row >= static_cast<int>(kMaxRows)) return std::nullopt;
-        return CellAddress{static_cast<std::uint32_t>(row), static_cast<std::uint16_t>(column)};
-    }
+    std::optional<CellAddress> cellAt(int x, int y) const;
 
-    static Rect cellRect(CellAddress at) {
-        return Rect{columnLeft(at.column), rowTop(at.row), kCellWidth, kCellHeight};
-    }
+    Rect cellRect(CellAddress at) const;
+
+private:
+    std::map<std::uint16_t, int> widths_;  // only the columns whose size differs from the default
+    std::map<std::uint32_t, int> heights_;
+    std::int64_t widthDelta_ = 0;          // total of (size - default) over all custom columns
+    std::int64_t heightDelta_ = 0;
 };
 
 }  // namespace tableur::ui

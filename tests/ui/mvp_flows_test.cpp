@@ -125,7 +125,10 @@ TEST(MvpFlows, FormatAHeaderThenUndo) {
 
     StylePatch header;
     header.bold = true;
+    header.underline = true;
     header.fillColor = 0xDDEEFF;
+    header.fontSize = 14;
+    window.setColumnWidthForSelection(140);
     ASSERT_TRUE(book->formatRange(sheet, window.grid()->selection(), header).ok());
     for (std::uint16_t column = 0; column < 4; ++column) {
         const CellStyle style = book->style(book->cell(sheet, CellAddress{0, column}).value().style);

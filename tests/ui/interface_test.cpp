@@ -281,6 +281,23 @@ TEST(Format, UnderlineStrikeWrapAndFontApplyToTheSelection) {
     EXPECT_EQ(window.failures, 0);
 }
 
+TEST(Sizes, ColumnWidthAndRowHeightApplyToTheSelectionAndAreUndoable) {
+    QuietWindow window;
+    const SheetId sheet = window.session()->workbook()->sheets().front().id;
+    window.grid()->selectRange(RangeAddress{CellAddress{0, 0}, CellAddress{1, 1}});
+    window.setColumnWidthForSelection(150);
+    window.setRowHeightForSelection(40);
+    EXPECT_EQ(window.session()->workbook()->columnWidths(sheet).value().size(), 2u);
+    EXPECT_EQ(window.session()->workbook()->rowHeights(sheet).value().size(), 2u);
+    // The grid lays out the new sizes.
+    EXPECT_EQ(window.grid()->columnPixelWidth(1), 150);
+    // Each row is its own undo step, so the two rows take two undos.
+    menuItem(window, "&Edit", "&Undo")->trigger();
+    menuItem(window, "&Edit", "&Undo")->trigger();
+    EXPECT_EQ(window.session()->workbook()->rowHeights(sheet).value().size(), 0u);
+    EXPECT_EQ(window.failures, 0);
+}
+
 TEST(Window, MinimiseAndZoomAreInTheWindowMenu) {
     QuietWindow window;
     // The Window menu is built when it opens, so open it first.

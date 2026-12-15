@@ -166,6 +166,7 @@ after the call; it does not read the engine again to find what changed.
   undoable.
 - `columnWidths(sheet)` and `rowHeights(sheet)` list the sizes that differ from the default, in index order.
 - The ODS file stores them as column and row styles, in inches (96 pixels to the inch) and reads them back.
+- Each call is one undo step. Resizing a range of columns is therefore one undo step per column.
 
 ## 5a. Clipboard and editing (F10)
 
