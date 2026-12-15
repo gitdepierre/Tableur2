@@ -153,6 +153,11 @@ void GridView::moveCursor(int rowStep, int columnStep, bool extend) {
 }
 
 // Moves the cursor and keeps the anchor, so the range runs from the anchor to the cursor.
+void GridView::selectRange(RangeAddress area) {
+    setCurrentCell(area.first);
+    extendSelectionTo(area.last);
+}
+
 void GridView::selectAll() {
     if (!book_) return;
     const CellAddress last{kMaxRows - 1, kMaxColumns - 1};

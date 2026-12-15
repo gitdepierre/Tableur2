@@ -55,6 +55,13 @@ public:
     void addSheet();
     void renameCurrentSheet(const QString& name);
     void deleteCurrentSheet();
+    // Rows and columns (FR-E11): insert above, or insert left of, the selection; delete the selected rows or columns.
+    void insertRowsAtSelection();
+    void insertColumnsAtSelection();
+    void deleteRowsAtSelection();
+    void deleteColumnsAtSelection();
+    // Go to cell (FR-P06): selects a cell or range written in A1 notation.
+    void goToCell(const QString& reference);
 
 protected:
     void closeEvent(QCloseEvent* event) override;
@@ -74,6 +81,7 @@ private:
     void refreshSheets();
     void updateCommands();
     void updateStatus();
+    void updateSelectionSummary();
     void updateFormulaBar();
 
     DocumentSession* session_;
@@ -89,6 +97,7 @@ private:
     QToolBar* toolbar_ = nullptr;
     QWidget* formulaRow_ = nullptr;
     QAction* statusBarAction_ = nullptr;
+    QLabel* selectionSummary_ = nullptr;
 };
 
 }  // namespace tableur::ui

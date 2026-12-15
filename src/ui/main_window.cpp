@@ -18,6 +18,7 @@
 #include <QMessageBox>
 #include <QPushButton>
 #include <QStatusBar>
+#include <QStringList>
 #include <QInputDialog>
 #include <QTabBar>
 #include <QTimer>
@@ -28,6 +29,7 @@
 #include <QVariant>
 
 #include <algorithm>
+#include <cstdint>
 #include <filesystem>
 
 #include "csv_options_dialog.h"
@@ -110,6 +112,14 @@ MainWindow::MainWindow(QWidget* parent)
     addCommand(edit, tr("Clear &Contents"), QKeySequence::Delete, [this] { grid_->clearSelection(); });
     edit->addSeparator();
     addCommand(edit, tr("Select &All"), QKeySequence::SelectAll, [this] { grid_->selectAll(); });
+    edit->addSeparator();
+    addCommand(edit, tr("&Go to Cell..."), QKeySequence(Qt::CTRL | Qt::Key_G), [this] {
+        if (!session_->workbook()) return;
+        bool ok = false;
+        const QString reference = QInputDialog::getText(this, tr("Go to Cell"), tr("Cell or range (for example B7 or A1:C3):"),
+                                                        QLineEdit::Normal, QString(), &ok);
+        if (ok) goToCell(reference);
+    });
 
     QMenu* format = menuBar()->addMenu(tr("F&ormat"));
     QAction* boldAction = addCommand(format, tr("&Bold"), QKeySequence(Qt::CTRL | Qt::Key_B), [this] { toggleBold(); });
@@ -168,6 +178,13 @@ MainWindow::MainWindow(QWidget* parent)
         patch.number = NumberFormat{};
         formatSelection(patch);
     });
+
+    QMenu* insert = menuBar()->addMenu(tr("&Insert"));
+    addCommand(insert, tr("Insert &Rows Above"), QKeySequence(), [this] { insertRowsAtSelection(); });
+    addCommand(insert, tr("Insert &Columns Left"), QKeySequence(), [this] { insertColumnsAtSelection(); });
+    insert->addSeparator();
+    addCommand(insert, tr("Delete &Rows"), QKeySequence(), [this] { deleteRowsAtSelection(); });
+    addCommand(insert, tr("Delete &Columns"), QKeySequence(), [this] { deleteColumnsAtSelection(); });
 
     QMenu* sheet = menuBar()->addMenu(tr("&Sheet"));
     addCommand(sheet, tr("&Add Sheet"), QKeySequence(), [this] { addSheet(); });
@@ -264,6 +281,9 @@ MainWindow::MainWindow(QWidget* parent)
 
     status_->setObjectName("cellStatus");
     statusBar()->addPermanentWidget(status_);
+    selectionSummary_ = new QLabel;
+    selectionSummary_->setObjectName("selectionSummary");
+    statusBar()->addPermanentWidget(selectionSummary_);
 
     connect(tabs_, &QTabBar::currentChanged, this, [this](int index) {
         if (index >= 0) showSheet(SheetId{tabs_->tabData(index).toUInt()});
@@ -521,6 +541,96 @@ void MainWindow::deleteCurrentSheet() {
     refreshSheets();  // when the sheet is gone, the first sheet is shown
 }
 
+namespace {
+
+// Rows or columns are changed only for a selection that fits; a selection of whole columns is an error for now.
+bool endEditingFirst(GridView* grid) { return !grid->isEditing() || grid->commitEdit(); }
+
+}  // namespace
+
+void MainWindow::insertRowsAtSelection() {
+    if (!session_->workbook() || !endEditingFirst(grid_)) return;
+    const RangeAddress area = grid_->selection();
+    const std::uint32_t count = area.last.row - area.first.row + 1;
+    if (auto done = session_->workbook()->insertRows(currentSheet_, area.first.row, count); !done) {
+        reportError(tr("Insert rows"), done.error());
+    }
+}
+
+void MainWindow::insertColumnsAtSelection() {
+    if (!session_->workbook() || !endEditingFirst(grid_)) return;
+    const RangeAddress area = grid_->selection();
+    const auto count = static_cast<std::uint16_t>(area.last.column - area.first.column + 1);
+    if (auto done = session_->workbook()->insertColumns(currentSheet_, area.first.column, count); !done) {
+        reportError(tr("Insert columns"), done.error());
+    }
+}
+
+void MainWindow::deleteRowsAtSelection() {
+    if (!session_->workbook() || !endEditingFirst(grid_)) return;
+    const RangeAddress area = grid_->selection();
+    const std::uint32_t count = area.last.row - area.first.row + 1;
+    if (auto done = session_->workbook()->deleteRows(currentSheet_, area.first.row, count); !done) {
+        reportError(tr("Delete rows"), done.error());
+    }
+}
+
+void MainWindow::deleteColumnsAtSelection() {
+    if (!session_->workbook() || !endEditingFirst(grid_)) return;
+    const RangeAddress area = grid_->selection();
+    const auto count = static_cast<std::uint16_t>(area.last.column - area.first.column + 1);
+    if (auto done = session_->workbook()->deleteColumns(currentSheet_, area.first.column, count); !done) {
+        reportError(tr("Delete columns"), done.error());
+    }
+}
+
+void MainWindow::goToCell(const QString& reference) {
+    const QStringList corners = reference.trimmed().split(QLatin1Char(':'));
+    if (corners.isEmpty() || corners.size() > 2) {
+        reportError(tr("Go to cell"), EngineError{EngineError::Code::OutOfRange, "not a cell or range"});
+        return;
+    }
+    const auto first = parseA1(corners.first().toStdString());
+    const auto last = corners.size() == 2 ? parseA1(corners.at(1).toStdString()) : first;
+    if (!first || !last) {
+        reportError(tr("Go to cell"), EngineError{EngineError::Code::OutOfRange, "not a cell or range"});
+        return;
+    }
+    grid_->selectRange(RangeAddress{first.value(), last.value()});
+}
+
+// Sum, average and count of the selection (FR-U12). Large selections are not summed, to keep the window responsive.
+void MainWindow::updateSelectionSummary() {
+    selectionSummary_->clear();
+    Workbook* book = session_->workbook();
+    if (!book) return;
+    const RangeAddress area = grid_->selection();
+    if (area.first == area.last) return;
+    const std::uint64_t cells = static_cast<std::uint64_t>(area.last.row - area.first.row + 1) *
+                                (area.last.column - area.first.column + 1);
+    if (cells > 100'000) {
+        selectionSummary_->setText(tr("Selection too large to summarise"));
+        return;
+    }
+    const auto views = book->range(currentSheet_, area);
+    if (!views) return;
+    double sum = 0;
+    std::size_t numbers = 0;
+    std::size_t filled = 0;
+    for (const CellView& view : views.value()) {
+        if (view.kind == CellKind::Empty) continue;
+        ++filled;
+        if (view.kind == CellKind::Number) {
+            sum += view.number;
+            ++numbers;
+        }
+    }
+    const double average = numbers ? sum / static_cast<double>(numbers) : 0.0;
+    selectionSummary_->setText(tr("Sum: %1   Average: %2   Count: %3")
+                                   .arg(QString::number(sum, 'g', 15), QString::number(average, 'g', 15),
+                                        QString::number(filled)));
+}
+
 void MainWindow::closeEvent(QCloseEvent* event) {
     if (!confirmDiscardChanges()) {
         event->ignore();
@@ -610,6 +720,7 @@ void MainWindow::updateFormulaBar() {
 }
 
 void MainWindow::updateStatus() {
+    updateSelectionSummary();
     const CellAddress at = grid_->currentCell();
     QString text = QString::fromStdString(toA1(at));
     if (session_->workbook()) {

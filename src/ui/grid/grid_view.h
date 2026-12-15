@@ -53,6 +53,8 @@ public:
     void clearSelection();
     // Selects every cell of the sheet. The active cell stays where it was, as in spreadsheets.
     void selectAll();
+    // Selects a range, with its first cell as the active cell.
+    void selectRange(RangeAddress area);
 
 signals:
     void currentCellChanged(CellAddress at);

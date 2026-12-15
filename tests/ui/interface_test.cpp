@@ -5,6 +5,7 @@
 #include <gtest/gtest.h>
 
 #include <QAction>
+#include <QLabel>
 #include <QLineEdit>
 #include <QMenu>
 #include <QMenuBar>
@@ -159,6 +160,49 @@ TEST(Sheets, UndoRemovesAnAddedSheet) {
     ASSERT_EQ(window.sheetTabs()->count(), 2);
     menuItem(window, "&Edit", "&Undo")->trigger();
     EXPECT_EQ(window.sheetTabs()->count(), 1);
+}
+
+TEST(Rows, InsertAboveTheSelectionMovesCellsDown) {
+    QuietWindow window;
+    const SheetId sheet = window.session()->workbook()->sheets().front().id;
+    ASSERT_TRUE(window.session()->workbook()->setCell(sheet, CellAddress{0, 0}, "x").ok());
+    window.grid()->setCurrentCell(CellAddress{0, 0});
+    menuItem(window, "&Insert", "Insert &Rows Above")->trigger();
+    EXPECT_EQ(window.session()->workbook()->cell(sheet, CellAddress{1, 0}).value().text, "x");
+    EXPECT_EQ(window.failures, 0);
+}
+
+TEST(Rows, DeleteRemovesTheSelectedRow) {
+    QuietWindow window;
+    const SheetId sheet = window.session()->workbook()->sheets().front().id;
+    ASSERT_TRUE(window.session()->workbook()->setCell(sheet, CellAddress{0, 0}, "gone").ok());
+    ASSERT_TRUE(window.session()->workbook()->setCell(sheet, CellAddress{1, 0}, "kept").ok());
+    window.grid()->setCurrentCell(CellAddress{0, 0});
+    menuItem(window, "&Insert", "Delete &Rows")->trigger();
+    EXPECT_EQ(window.session()->workbook()->cell(sheet, CellAddress{0, 0}).value().text, "kept");
+}
+
+TEST(GoTo, SelectsACellOrARange) {
+    QuietWindow window;
+    window.goToCell("C5");
+    EXPECT_EQ(window.grid()->currentCell(), (CellAddress{4, 2}));
+    window.goToCell("A1:B2");
+    EXPECT_EQ(window.grid()->selection().last, (CellAddress{1, 1}));
+    EXPECT_EQ(window.failures, 0);
+    window.goToCell("not a cell");
+    EXPECT_EQ(window.failures, 1);
+}
+
+TEST(Status, SummarisesTheSelection) {
+    QuietWindow window;
+    const SheetId sheet = window.session()->workbook()->sheets().front().id;
+    ASSERT_TRUE(window.session()->workbook()->setCell(sheet, CellAddress{0, 0}, "1").ok());
+    ASSERT_TRUE(window.session()->workbook()->setCell(sheet, CellAddress{0, 1}, "2").ok());
+    ASSERT_TRUE(window.session()->workbook()->setCell(sheet, CellAddress{0, 2}, "abc").ok());
+    window.goToCell("A1:C1");
+    const auto* summary = window.findChild<QLabel*>("selectionSummary");
+    ASSERT_NE(summary, nullptr);
+    EXPECT_EQ(summary->text(), "Sum: 3   Average: 1.5   Count: 3");
 }
 
 TEST(Window, MinimiseAndZoomAreInTheWindowMenu) {
