@@ -9,6 +9,7 @@
 #include <QLineEdit>
 #include <QMenu>
 #include <QMenuBar>
+#include <QMetaObject>
 #include <QStatusBar>
 #include <QTabBar>
 #include <QToolBar>
@@ -207,6 +208,10 @@ TEST(Status, SummarisesTheSelection) {
 
 TEST(Window, MinimiseAndZoomAreInTheWindowMenu) {
     QuietWindow window;
+    // The Window menu is built when it opens, so open it first.
+    for (QAction* top : window.menuBar()->actions()) {
+        if (top->text() == "&Window") QMetaObject::invokeMethod(top->menu(), "aboutToShow");
+    }
     EXPECT_NE(menuItem(window, "&Window", "&Minimise"), nullptr);
     EXPECT_NE(menuItem(window, "&Window", "&Zoom"), nullptr);
 }

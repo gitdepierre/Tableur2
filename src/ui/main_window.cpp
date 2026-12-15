@@ -13,6 +13,7 @@
 #include <QKeySequence>
 #include <QLabel>
 #include <QLineEdit>
+#include <QSettings>
 #include <QMenu>
 #include <QMenuBar>
 #include <QMessageBox>
@@ -40,6 +41,32 @@ namespace tableur::ui {
 namespace {
 
 constexpr auto kOdsFilter = "OpenDocument spreadsheet (*.ods)";
+constexpr int kRecentFileLimit = 10;
+
+// Every open document window, in the order they were opened. The Window menu lists them.
+QList<MainWindow*>& openWindows() {
+    static QList<MainWindow*> windows;
+    return windows;
+}
+
+// Most recent first. Stored in the user's settings, so the list survives a restart.
+QStringList recentFileList() {
+    return QSettings().value(QStringLiteral("recentFiles")).toStringList();
+}
+
+void rememberRecentFile(const QString& file) {
+    QSettings settings;
+    QStringList files = recentFileList();
+    files.removeAll(file);
+    files.prepend(file);
+    while (files.size() > kRecentFileLimit) files.removeLast();
+    settings.setValue(QStringLiteral("recentFiles"), files);
+}
+
+// The name shown for a document in menus and the window title.
+QString documentName(const QString& path) {
+    return path.isEmpty() ? QObject::tr("Untitled") : QFileInfo(path).completeBaseName();
+}
 
 // Plain sentences for the engine's error codes. The engine's own text is kept for unknown codes.
 QString describe(const EngineError& error) {
@@ -77,6 +104,7 @@ MainWindow::MainWindow(QWidget* parent)
       autosave_(new QTimer(this)) {
     setWindowTitle(tr("Tableur"));
     resize(1000, 640);
+    openWindows().append(this);
 
     // Adds a menu command. Its tooltip names the shortcut, and the same action is used by the toolbar.
     const auto addCommand = [this](QMenu* menu, const QString& text, const QKeySequence& key, auto slot) {
@@ -98,8 +126,13 @@ MainWindow::MainWindow(QWidget* parent)
     file->addSeparator();
     QAction* saveAction = addCommand(file, tr("&Save"), QKeySequence::Save, [this] { saveDocument(); });
     addCommand(file, tr("Save &As..."), QKeySequence::SaveAs, [this] { saveDocumentAs(); });
+    addCommand(file, tr("Save a &Copy..."), QKeySequence(), [this] { saveCopyAs(); });
     file->addSeparator();
-    addCommand(file, tr("&Quit"), QKeySequence::Quit, [this] { close(); });
+    QMenu* recent = file->addMenu(tr("Open &Recent"));
+    connect(recent, &QMenu::aboutToShow, this, [this, recent] { populateRecentMenu(recent); });
+    file->addSeparator();
+    addCommand(file, tr("&Close"), QKeySequence::Close, [this] { close(); });
+    addCommand(file, tr("&Quit"), QKeySequence::Quit, [this] { QApplication::closeAllWindows(); });
 
     // Cut, copy and paste go through the grid, which also handles them inside the cell editor.
     QMenu* edit = menuBar()->addMenu(tr("&Edit"));
@@ -203,20 +236,21 @@ MainWindow::MainWindow(QWidget* parent)
     formulaBarAction->setCheckable(true);
     formulaBarAction->setChecked(true);
     connect(formulaBarAction, &QAction::toggled, this, [this](bool shown) { formulaRow_->setVisible(shown); });
+    view->addSeparator();
+    addCommand(view, tr("Enter &Full Screen"), QKeySequence(Qt::CTRL | Qt::META | Qt::Key_F), [this] {
+        if (isFullScreen()) {
+            showNormal();
+        } else {
+            showFullScreen();
+        }
+    });
     statusBarAction_ = view->addAction(tr("&Status Bar"));
     statusBarAction_->setCheckable(true);
     statusBarAction_->setChecked(true);
     connect(statusBarAction_, &QAction::toggled, this, [this](bool shown) { statusBar()->setVisible(shown); });
 
     QMenu* window = menuBar()->addMenu(tr("&Window"));
-    addCommand(window, tr("&Minimise"), QKeySequence(Qt::CTRL | Qt::Key_M), [this] { showMinimized(); });
-    addCommand(window, tr("&Zoom"), QKeySequence(), [this] {
-        if (isMaximized()) {
-            showNormal();
-        } else {
-            showMaximized();
-        }
-    });
+    connect(window, &QMenu::aboutToShow, this, [this, window] { populateWindowMenu(window); });
 
     // The toolbar holds the most used commands. Each button is the same action as its menu item.
     toolbar_ = new QToolBar(tr("Toolbar"), this);
@@ -360,6 +394,7 @@ void MainWindow::autosave() {
 }
 
 MainWindow::~MainWindow() {
+    openWindows().removeAll(this);
     grid_->detach();
 }
 
@@ -375,15 +410,90 @@ bool MainWindow::eventFilter(QObject* watched, QEvent* event) {
 }
 
 void MainWindow::newDocument() {
-    if (!confirmDiscardChanges()) return;
-    if (auto created = session_->newWorkbook(); !created) reportError(tr("Create workbook"), created.error());
+    MainWindow* window = createWindow();
+    window->show();
 }
 
 void MainWindow::openDocument() {
-    if (!confirmDiscardChanges()) return;
     const QString file = QFileDialog::getOpenFileName(this, tr("Open"), QString(), tr(kOdsFilter));
     if (file.isEmpty()) return;
-    if (auto opened = session_->open(file); !opened) reportError(tr("Open %1").arg(file), opened.error());
+    openPath(file);
+}
+
+// Opens a file in this window when it is empty and unchanged, and in a new window otherwise.
+void MainWindow::openPath(const QString& file) {
+    MainWindow* target = isPristine() ? this : createWindow();
+    if (target != this) target->show();
+    if (auto opened = target->session_->open(file); !opened) {
+        target->reportError(tr("Open %1").arg(file), opened.error());
+        if (target != this) target->close();
+        return;
+    }
+    rememberRecentFile(file);
+}
+
+bool MainWindow::isPristine() const {
+    return session_->path().isEmpty() && !session_->hasUnsavedChanges();
+}
+
+// A new window with an empty workbook and its own autosave. Recovery is offered only by the first window.
+MainWindow* MainWindow::createWindow() {
+    auto* window = new MainWindow;
+    window->setAttribute(Qt::WA_DeleteOnClose);
+    window->autosave_->start();
+    return window;
+}
+
+void MainWindow::saveCopyAs() {
+    if (!session_->workbook()) return;
+    if (grid_->isEditing() && !grid_->commitEdit()) return;
+    const QString file = QFileDialog::getSaveFileName(this, tr("Save a Copy"), session_->path(), tr(kOdsFilter));
+    if (file.isEmpty()) return;
+    if (auto copied = session_->saveCopy(file); !copied) reportError(tr("Save a copy to %1").arg(file), copied.error());
+}
+
+void MainWindow::populateWindowMenu(QMenu* menu) {
+    menu->clear();
+    QAction* minimise = menu->addAction(tr("&Minimise"));
+    minimise->setShortcut(QKeySequence(Qt::CTRL | Qt::Key_M));
+    connect(minimise, &QAction::triggered, this, [this] { showMinimized(); });
+    QAction* zoom = menu->addAction(tr("&Zoom"));
+    connect(zoom, &QAction::triggered, this, [this] {
+        if (isMaximized()) {
+            showNormal();
+        } else {
+            showMaximized();
+        }
+    });
+    menu->addSeparator();
+    for (MainWindow* other : openWindows()) {
+        QAction* item = menu->addAction(documentName(other->session_->path()) + (other->session_->hasUnsavedChanges() ? QStringLiteral(" *") : QString()));
+        item->setCheckable(true);
+        item->setChecked(other == this);
+        connect(item, &QAction::triggered, other, [other] {
+            other->showNormal();
+            other->raise();
+            other->activateWindow();
+        });
+    }
+}
+
+void MainWindow::populateRecentMenu(QMenu* menu) {
+    menu->clear();
+    const QStringList files = recentFileList();
+    if (files.isEmpty()) {
+        menu->addAction(tr("No Recent Files"))->setEnabled(false);
+        return;
+    }
+    for (const QString& file : files) {
+        QAction* item = menu->addAction(QFileInfo(file).fileName());
+        item->setToolTip(file);
+        connect(item, &QAction::triggered, this, [this, file] { openPath(file); });
+    }
+    menu->addSeparator();
+    connect(menu->addAction(tr("Clear Menu")), &QAction::triggered, this, [] {
+        QSettings().remove(QStringLiteral("recentFiles"));
+    });
 }
 
 bool MainWindow::saveDocument() {

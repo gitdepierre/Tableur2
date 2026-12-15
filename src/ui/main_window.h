@@ -8,6 +8,7 @@
 class QAction;
 class QLabel;
 class QLineEdit;
+class QMenu;
 class QTabBar;
 class QToolBar;
 class QWidget;
@@ -33,10 +34,14 @@ public:
     QLineEdit* formulaBar() const { return formulaBar_; }
 
     // File and Edit commands. The save and replace commands return false when the user cancels.
+    // Each document has its own window (FR-W03). New and Open use a new window, unless Open can reuse this
+    // window because it is empty and unchanged.
     void newDocument();
     void openDocument();
+    void openPath(const QString& file);
     bool saveDocument();
     bool saveDocumentAs();
+    void saveCopyAs();
     void undo();
     void redo();
     // Starts autosave to recovery copies (FR-F11) and offers to recover left-over work. The application calls
@@ -82,6 +87,10 @@ private:
     void updateCommands();
     void updateStatus();
     void updateSelectionSummary();
+    bool isPristine() const;
+    MainWindow* createWindow();
+    void populateWindowMenu(QMenu* menu);
+    void populateRecentMenu(QMenu* menu);
     void updateFormulaBar();
 
     DocumentSession* session_;

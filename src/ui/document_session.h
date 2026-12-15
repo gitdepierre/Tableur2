@@ -37,6 +37,8 @@ public:
     Result<void> save();
     // Saves to a new path. Adds ".ods" when the path has no extension.
     Result<void> saveAs(const QString& file);
+    // Writes a copy without changing the workbook's file or its unsaved state (File > Save a Copy).
+    Result<void> saveCopy(const QString& file);
 
     // Recovery copies (FR-F11). Unsaved work is written to the recovery folder; a save removes its copy.
     // The folder defaults to the application's data folder and can be changed (tests use a temporary one).

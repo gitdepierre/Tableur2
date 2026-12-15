@@ -97,6 +97,14 @@ Result<void> DocumentSession::save() {
     return {};
 }
 
+Result<void> DocumentSession::saveCopy(const QString& file) {
+    if (!workbook_) return EngineError{EngineError::Code::IoFailed, "there is no workbook to save"};
+    QString target = file;
+    if (QFileInfo(target).suffix().isEmpty()) target += ".ods";
+    // A copy is written like a recovery copy: the saved state of the document does not change.
+    return workbook_->saveRecoveryCopy(toPath(target));
+}
+
 Result<void> DocumentSession::saveAs(const QString& file) {
     if (!workbook_) return EngineError{EngineError::Code::IoFailed, "there is no workbook to save"};
     QString target = file;

@@ -8,6 +8,7 @@ add_executable(tableur_ui_tests
     recovery_test.cpp
     mvp_flows_test.cpp
     interface_test.cpp
+    windows_test.cpp
 )
 
 target_link_libraries(tableur_ui_tests PRIVATE tableur_ui GTest::gtest Qt6::Test)
