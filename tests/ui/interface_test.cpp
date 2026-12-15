@@ -383,6 +383,16 @@ TEST(Sheets, DuplicateMoveHideAndShowFromTheSheetMenu) {
     EXPECT_EQ(window.failures, 0);
 }
 
+TEST(File, ExportAndPrintAreInTheFileMenu) {
+    QuietWindow window;
+    EXPECT_NE(menuItem(window, "&File", "Export &Markdown..."), nullptr);
+    EXPECT_NE(menuItem(window, "&File", "Export &HTML..."), nullptr);
+    EXPECT_NE(menuItem(window, "&File", "Export &PDF..."), nullptr);
+    EXPECT_NE(menuItem(window, "&File", "&Print..."), nullptr);
+    EXPECT_NE(menuItem(window, "&File", "Page Set&up..."), nullptr);
+    EXPECT_EQ(window.failures, 0);
+}
+
 TEST(Edit, PasteSpecialSubmenuIsInTheEditMenu) {
     QuietWindow window;
     EXPECT_NE(menuItem(window, "&Edit", "Paste &Special"), nullptr);

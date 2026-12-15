@@ -20,6 +20,7 @@
 #include "style_pool.h"
 #include "io/atomic_file.h"
 #include "io/csv.h"
+#include "io/text_export.h"
 #include "io/document_model.h"
 #include "io/ods.h"
 #include "sheet.h"
@@ -959,6 +960,52 @@ Result<SheetId> Workbook::importCsv(const std::filesystem::path& file, const Csv
     impl_->recalculate();
     impl_->deliver();
     return id;
+}
+
+namespace {
+
+// The displayed text of every non-empty cell, in a grid from the top-left cell to the last used row and column.
+template <typename Entry>
+io::TextGrid displayGrid(const Entry& entry, const StylePool& styles) {
+    io::TextGrid grid;
+    entry.cells.forEach([&](CellAddress at, const StoredCell& cell) {
+        if (cell.value.kind() == CellKind::Empty) return;
+        if (grid.size() <= at.row) grid.resize(at.row + 1);
+        auto& row = grid[at.row];
+        if (row.size() <= at.column) row.resize(at.column + 1);
+        row[at.column] = formatValue(cell.value, styles.get(cell.style).number);
+    });
+    return grid;
+}
+
+Result<void> writeTextFile(const std::filesystem::path& file, const std::string& content) {
+    return io::replaceFileAtomically(file, [&](const std::filesystem::path& temporary) -> Result<void> {
+        std::ofstream out(temporary, std::ios::binary | std::ios::trunc);
+        out.write(content.data(), static_cast<std::streamsize>(content.size()));
+        out.close();
+        if (!out) return EngineError{EngineError::Code::IoFailed, "cannot write the file"};
+        return {};
+    });
+}
+
+}  // namespace
+
+Result<void> Workbook::exportMarkdown(SheetId sheet, const std::filesystem::path& file) const {
+    const Impl::SheetEntry* entry = impl_->findSheet(sheet);
+    if (!entry) return EngineError{EngineError::Code::NoSuchSheet, "no sheet with this id"};
+    return writeTextFile(file, io::formatMarkdown(displayGrid(*entry, impl_->styles)));
+}
+
+Result<void> Workbook::exportHtml(SheetId sheet, const std::filesystem::path& file) const {
+    auto html = sheetAsHtml(sheet);
+    if (!html) return html.error();
+    return writeTextFile(file, html.value());
+}
+
+Result<std::string> Workbook::sheetAsHtml(SheetId sheet) const {
+    const Impl::SheetEntry* entry = impl_->findSheet(sheet);
+    if (!entry) return EngineError{EngineError::Code::NoSuchSheet, "no sheet with this id"};
+    return io::formatHtml(displayGrid(*entry, impl_->styles), entry->name);
 }
 
 Result<void> Workbook::exportCsv(SheetId sheet, const std::filesystem::path& file, const CsvOptions& options) const {

@@ -2,6 +2,9 @@
 
 #include <QMainWindow>
 
+#include <QPrinter>
+#include <QTextDocument>
+
 #include "tableur/engine/result.h"
 #include "tableur/engine/workbook.h"
 
@@ -68,6 +71,14 @@ public:
     void chooseHiddenSheet();
     void renameCurrentSheetWithDialog();
     void findReplaceCommand();
+    // Markdown, HTML and PDF export of the current sheet, and printing (FR-U02).
+    void exportTextFile(const QString& title, const QString& filter, const QString& extension,
+                        Workbook::ExportFormat format);
+    QTextDocument* sheetDocument();
+    void exportPdf();
+    void printSheet();
+    void pageSetup();
+    QPrinter printer_;
     // Replaces in every cell of the current sheet and reports the count in the status bar.
     void replaceEverywhere(const QString& search, const QString& replacement, FindOptions options);
     // Rows and columns (FR-E11): insert above, or insert left of, the selection; delete the selected rows or columns.

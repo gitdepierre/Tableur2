@@ -185,6 +185,12 @@ public:
     // Export writes the displayed text of each cell.
     Result<SheetId> importCsv(const std::filesystem::path& file, const CsvOptions& options = {});
     Result<void> exportCsv(SheetId sheet, const std::filesystem::path& file, const CsvOptions& options = {}) const;
+    // Markdown and HTML (FR-U02): the displayed text of the used area, with the first row as the table header in
+    // Markdown. sheetAsHtml is the document that exportHtml writes and that printing and PDF use.
+    enum class ExportFormat { Markdown, Html };
+    Result<void> exportMarkdown(SheetId sheet, const std::filesystem::path& file) const;
+    Result<void> exportHtml(SheetId sheet, const std::filesystem::path& file) const;
+    Result<std::string> sheetAsHtml(SheetId sheet) const;
 
     // Saving and recovery (FR-F03, FR-F11). Save writes atomically. A recovery copy is written
     // to the given file and does not change the saved state.

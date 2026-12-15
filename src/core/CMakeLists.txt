@@ -12,6 +12,7 @@ add_library(tableur_core STATIC
     formula/printer.cpp
     io/atomic_file.cpp
     io/csv.cpp
+    io/text_export.cpp
     io/ods.cpp
     io/zip_package.cpp
     value.cpp

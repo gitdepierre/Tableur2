@@ -4,6 +4,8 @@
 #include <gtest/gtest.h>
 
 #include <atomic>
+#include <fstream>
+#include <iterator>
 #include <filesystem>
 #include <unistd.h>
 
@@ -131,6 +133,32 @@ TEST(FindReplace, EmptySearchChangesNothing) {
     const SheetId sheet = book.sheets().front().id;
     ASSERT_TRUE(book.setCell(sheet, CellAddress{0, 0}, "x").ok());
     EXPECT_EQ(book.replaceAll(sheet, "", "y", FindOptions{}).value(), 0u);
+}
+
+TEST(Export, MarkdownHasAHeaderAndEscapesPipes) {
+    Workbook book = Workbook::create().value();
+    const SheetId sheet = book.sheets().front().id;
+    ASSERT_TRUE(book.setCell(sheet, CellAddress{0, 0}, "Item").ok());
+    ASSERT_TRUE(book.setCell(sheet, CellAddress{0, 1}, "Cost").ok());
+    ASSERT_TRUE(book.setCell(sheet, CellAddress{1, 0}, "a | b").ok());
+    ASSERT_TRUE(book.setCell(sheet, CellAddress{1, 1}, "2.5").ok());
+    const fs::path folder = fs::temp_directory_path() / ("tableur-md-" + std::to_string(::getpid()));
+    fs::create_directories(folder);
+    ASSERT_TRUE(book.exportMarkdown(sheet, folder / "out.md").ok());
+    std::ifstream in(folder / "out.md");
+    const std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    EXPECT_EQ(text, "| Item | Cost |\n| --- | --- |\n| a \\| b | 2.5 |\n");
+    std::error_code ec;
+    fs::remove_all(folder, ec);
+}
+
+TEST(Export, HtmlEscapesCellText) {
+    Workbook book = Workbook::create().value();
+    const SheetId sheet = book.sheets().front().id;
+    ASSERT_TRUE(book.setCell(sheet, CellAddress{0, 0}, "<b>&</b>").ok());
+    const std::string html = book.sheetAsHtml(sheet).value();
+    EXPECT_NE(html.find("<td>&lt;b&gt;&amp;&lt;/b&gt;</td>"), std::string::npos);
+    EXPECT_EQ(html.find("<b>&"), std::string::npos);
 }
 
 TEST(Fit, ListsTheFilledRowsAndColumns) {

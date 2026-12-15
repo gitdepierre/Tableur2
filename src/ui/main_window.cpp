@@ -5,6 +5,11 @@
 #include <QColorDialog>
 #include <QCheckBox>
 #include <QDialog>
+#include <QPageSetupDialog>
+#include <QPrintDialog>
+#include <QPrinter>
+#include <QTextDocument>
+#include <memory>
 #include <QDialogButtonBox>
 #include <QFormLayout>
 #include <QCloseEvent>
@@ -129,6 +134,16 @@ MainWindow::MainWindow(QWidget* parent)
     file->addSeparator();
     addCommand(file, tr("&Import Text (CSV, TSV)..."), QKeySequence(), [this] { importCsv(); });
     addCommand(file, tr("&Export Text (CSV, TSV)..."), QKeySequence(), [this] { exportCsv(); });
+    addCommand(file, tr("Export &Markdown..."), QKeySequence(), [this] {
+        exportTextFile(tr("Export Markdown"), tr("Markdown (*.md)"), ".md", Workbook::ExportFormat::Markdown);
+    });
+    addCommand(file, tr("Export &HTML..."), QKeySequence(), [this] {
+        exportTextFile(tr("Export HTML"), tr("HTML (*.html *.htm)"), ".html", Workbook::ExportFormat::Html);
+    });
+    addCommand(file, tr("Export &PDF..."), QKeySequence(), [this] { exportPdf(); });
+    file->addSeparator();
+    addCommand(file, tr("Page Set&up..."), QKeySequence(), [this] { pageSetup(); });
+    addCommand(file, tr("&Print..."), QKeySequence::Print, [this] { printSheet(); });
     file->addSeparator();
     QAction* saveAction = addCommand(file, tr("&Save"), QKeySequence::Save, [this] { saveDocument(); });
     addCommand(file, tr("Save &As..."), QKeySequence::SaveAs, [this] { saveDocumentAs(); });
@@ -674,6 +689,60 @@ void MainWindow::exportCsv() {
         !exported) {
         reportError(tr("Export %1").arg(file), exported.error());
     }
+}
+
+// Writes the current sheet as Markdown or HTML. The format is chosen from the file name's extension in the dialog.
+void MainWindow::exportTextFile(const QString& title, const QString& filter, const QString& extension, Workbook::ExportFormat format) {
+    if (!session_->workbook()) return;
+    if (grid_->isEditing() && !grid_->commitEdit()) return;
+    QString file = QFileDialog::getSaveFileName(this, title, QString(), filter);
+    if (file.isEmpty()) return;
+    if (!file.endsWith(extension, Qt::CaseInsensitive)) file += extension;
+    const auto path = std::filesystem::path(file.toUtf8().toStdString());
+    const auto written = format == Workbook::ExportFormat::Markdown ? session_->workbook()->exportMarkdown(currentSheet_, path)
+                                                                     : session_->workbook()->exportHtml(currentSheet_, path);
+    if (!written) reportError(tr("Export %1").arg(file), written.error());
+}
+
+// The current sheet as an HTML document, for PDF and printing.
+QTextDocument* MainWindow::sheetDocument() {
+    auto html = session_->workbook() ? session_->workbook()->sheetAsHtml(currentSheet_) : Result<std::string>(EngineError{EngineError::Code::NoSuchSheet, "no sheet"});
+    if (!html) {
+        reportError(tr("Print"), html.error());
+        return nullptr;
+    }
+    auto* document = new QTextDocument(this);
+    document->setHtml(QString::fromUtf8(html.value().data(), static_cast<qsizetype>(html.value().size())));
+    return document;
+}
+
+void MainWindow::exportPdf() {
+    if (!session_->workbook()) return;
+    if (grid_->isEditing() && !grid_->commitEdit()) return;
+    QString file = QFileDialog::getSaveFileName(this, tr("Export PDF"), QString(), tr("PDF (*.pdf)"));
+    if (file.isEmpty()) return;
+    if (!file.endsWith(".pdf", Qt::CaseInsensitive)) file += ".pdf";
+    std::unique_ptr<QTextDocument> document(sheetDocument());
+    if (!document) return;
+    printer_.setOutputFormat(QPrinter::PdfFormat);
+    printer_.setOutputFileName(file);
+    document->print(&printer_);
+    printer_.setOutputFormat(QPrinter::NativeFormat);
+}
+
+void MainWindow::printSheet() {
+    if (!session_->workbook()) return;
+    if (grid_->isEditing() && !grid_->commitEdit()) return;
+    std::unique_ptr<QTextDocument> document(sheetDocument());
+    if (!document) return;
+    QPrintDialog dialog(&printer_, this);
+    if (dialog.exec() != QDialog::Accepted) return;
+    document->print(&printer_);
+}
+
+void MainWindow::pageSetup() {
+    QPageSetupDialog dialog(&printer_, this);
+    dialog.exec();
 }
 
 void MainWindow::formatSelection(const StylePatch& patch) {
