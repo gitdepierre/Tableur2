@@ -255,6 +255,11 @@ MainWindow::MainWindow(QWidget* parent)
         patch.number = NumberFormat{NumberFormatKind::Percent, 0, false};
         formatSelection(patch);
     });
+    addCommand(format, tr("&Date (yyyy-mm-dd)"), QKeySequence(), [this] {
+        StylePatch patch;
+        patch.number = NumberFormat{NumberFormatKind::Date, 0, false};
+        formatSelection(patch);
+    });
     format->addSeparator();
     QAction* textColour =
         addCommand(format, tr("&Text Colour..."), QKeySequence(), [this] { chooseTextColour(); });

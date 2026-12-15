@@ -10,7 +10,7 @@ enum class HorizontalAlign { General, Left, Center, Right };
 // Where text sits vertically in a cell. Middle is the default (FR-S04).
 enum class VerticalAlign { Top, Middle, Bottom };
 
-enum class NumberFormatKind { General, Fixed, Percent };
+enum class NumberFormatKind { General, Fixed, Percent, Date };
 
 // How a number is shown. General shows the value as the engine always has. Fixed shows a fixed number of
 // decimals, optionally with thousands separators. Percent multiplies by 100 and adds a percent sign.

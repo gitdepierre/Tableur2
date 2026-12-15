@@ -1,6 +1,7 @@
 #include "tableur/engine/workbook.h"
 
 #include <algorithm>
+#include <cmath>
 #include <cctype>
 #include <cstdint>
 #include <filesystem>
@@ -14,6 +15,7 @@
 #include <utility>
 
 #include "cell_input.h"
+#include "date.h"
 #include "display.h"
 #include "formula/evaluator.h"
 #include "formula/parser.h"
@@ -715,10 +717,22 @@ Result<void> Workbook::setCell(SheetId sheet, CellAddress at, std::string input)
     if (!impl_->findSheet(sheet)) return error(EngineError::Code::NoSuchSheet, "no sheet with this id");
     if (!at.isValid()) return error(EngineError::Code::OutOfRange, "cell is outside the sheet limits");
 
+    // A typed date (yyyy-mm-dd) is stored as its day serial, and a cell that has no number format yet shows it as a
+    // date (FR-E01). A cell that already has a number format keeps it.
+    std::optional<double> serial = dates::parseIsoDate(input);
     auto built = buildCell(std::move(input), 0, 0);
     if (!built) return built.error();
-    impl_->commit(sheet, {Impl::Prepared{at, std::move(built).value(), std::nullopt}},
-                  RangeAddress{at, at});
+    std::optional<StyleId> style;
+    if (serial) {
+        built.value().value = CellValue::number(*serial);
+        const StoredCell* existing = impl_->findSheet(sheet)->cells.find(at);
+        CellStyle current = existing ? impl_->styles.get(existing->style) : CellStyle{};
+        if (current.number.kind == NumberFormatKind::General) {
+            current.number = NumberFormat{NumberFormatKind::Date, 0, false};
+            style = impl_->styles.intern(current);
+        }
+    }
+    impl_->commit(sheet, {Impl::Prepared{at, std::move(built).value(), style}}, RangeAddress{at, at});
     return {};
 }
 
@@ -1301,6 +1315,12 @@ Result<CellView> Workbook::cell(SheetId sheet, CellAddress at) const {
         view.input = view.formula;
     } else {
         view.input = displayText(stored->value);
+        // A whole-day serial in a date format is edited as its date, so the text re-enters the same value.
+        const NumberFormat& format = impl_->styles.get(stored->style).number;
+        if (format.kind == NumberFormatKind::Date && view.kind == CellKind::Number && view.number == std::floor(view.number)) {
+            const std::string day = dates::formatIsoDate(view.number);
+            if (!day.empty()) view.input = day;
+        }
     }
     view.style = stored->style;
     return view;

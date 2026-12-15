@@ -52,7 +52,7 @@ Window list (FR-W03, FR-U05); Open Recent (FR-F12); Close; Save a Copy; Full Scr
 Gridlines and Show Formulas; Fill Down and Fill Right; Clear Formats; backup copies before a save (FR-F10, the last
 five kept); font family and size, underline, strikethrough and wrap text (FR-S01, FR-S04, partly); column widths and
 row heights set by value and by dragging the header edge (FR-S11, partly); thin borders on the cell edges (FR-S01, partly); hidden rows and columns,
-which the cursor skips (FR-E12); zoom from 10% to 400% (FR-P05); sheet move, duplicate, hide and show, and rename by double-click on a tab (FR-W01); Paste Special values, formulas and formats (FR-E06, partly); export Markdown, HTML and PDF, and print (FR-U02, partly); document properties (FR-W04); find and replace (FR-E08, partly); vertical alignment (FR-S04); double-click on a header edge fits the column or row to its contents (FR-S11).
+which the cursor skips (FR-E12); zoom from 10% to 400% (FR-P05); sheet move, duplicate, hide and show, and rename by double-click on a tab (FR-W01); Paste Special values, formulas and formats (FR-E06, partly); export Markdown, HTML and PDF, and print (FR-U02, partly); document properties (FR-W04); dates (FR-E01, partly); find and replace (FR-E08, partly); vertical alignment (FR-S04); double-click on a header edge fits the column or row to its contents (FR-S11).
 
 Still open. Items marked *engine* need new engine API first.
 
@@ -64,7 +64,7 @@ Still open. Items marked *engine* need new engine API first.
 | Edit | Delete as a command separate from Clear Contents (FR-U03). Paste Special transposed (FR-E06). Find and replace with regular expressions (FR-E08). | Paste Special values, formulas and formats, and find and replace with match case and whole cell, are done. Fill and sizes over a range are one undo step per row or column. |
 | Export and print | Export to Flat ODS (FR-U02). Page headers and footers, and print options other than the system dialog. | PDF, HTML, Markdown, Print and Page Setup are done, one sheet at a time. |
 | Documents | Settings for the recovery interval and the backup count (FR-F10, FR-F11). | Document properties (title, author, description) are done and saved in the file (FR-W04). |
-| Input | Dates and times, and locale-aware number input (FR-E01). | *engine*: date formats. |
+| Input | Times, and locale-aware number input (FR-E01). | Dates are done: typed yyyy-mm-dd dates are stored as day serials, and Format > Date shows them. Other date patterns are not read. |
 | Files | Warning for a newer or partly supported file (FR-F13, FR-F14). | |
 | Formulas | The full core function set (FR-M05) is not confirmed in the UI. | Check |
 | Checks | Flow 2 (LibreOffice) and the `v0.1.0` tag. Font names are not declared in the ODS file, so LibreOffice may substitute them. | |
@@ -73,6 +73,7 @@ Still open. Items marked *engine* need new engine API first.
 
 | Date | Change |
 |---|---|
+| 2026-12-15 | F12 progress: dates (typed yyyy-mm-dd input and Date format).
 | 2026-12-15 | F12 progress: document properties (title, author, description).
 | 2026-12-15 | F12 progress: export Markdown, HTML and PDF; print and page setup.
 | 2026-12-15 | F12 progress: Paste Special (values, formulas, formats) and find and replace.

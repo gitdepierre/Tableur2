@@ -1,5 +1,7 @@
 #include "display.h"
 
+#include "date.h"
+
 #include <cmath>
 #include <cstdio>
 #include <string>
@@ -60,6 +62,11 @@ std::string formatValue(const CellValue& value, const NumberFormat& format) {
             return formatFixed(*number, decimals, format.grouping);
         case NumberFormatKind::Percent:
             return formatFixed(*number * 100.0, decimals, false) + "%";
+        case NumberFormatKind::Date: {
+            // A serial that is not a day in range keeps its number text.
+            const std::string day = dates::formatIsoDate(*number);
+            return day.empty() ? displayText(value) : day;
+        }
         case NumberFormatKind::General:
             break;
     }

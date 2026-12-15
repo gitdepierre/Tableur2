@@ -209,6 +209,13 @@ after the call; it does not read the engine again to find what changed.
   saved in the file's `meta.xml` as `dc:title`, `dc:creator` and `dc:description`. A text longer than 1,000 characters
   (10,000 for the description) is refused with `OutOfRange`.
 
+### Dates (F12)
+
+- `NumberFormatKind::Date` shows a day serial as yyyy-mm-dd. Format > Date applies it.
+- `setCell` reads a typed yyyy-mm-dd date from 1900 to 9999 as its day serial. A cell with no number format gets the
+  Date format. Dates before 1900 and other patterns stay text.
+- `dates::parseIsoDate` and `dates::formatIsoDate` are the conversions. Serials count days from 1899-12-30.
+
 ## 5a. Clipboard and editing (F10)
 
 - `CellView::input` is the text that re-enters a cell when it is edited: the formula with its leading `=`, or the
@@ -266,6 +273,7 @@ Adopted:
 |---|---|---|
 | 2026-12-15 | Draft created from ADR-0018. | Owner (ADR-0018 validated) |
 | 2026-12-15 | API review rule (section 9) approved. | Owner |
+| 2026-12-15 | F12 (dates): `NumberFormatKind::Date`, typed ISO dates stored as serials, `dates::parseIsoDate`, `dates::formatIsoDate`. Additive. | Pending owner review (additive) |
 | 2026-12-15 | F12 (document properties): `DocumentProperties`, `properties`, `setProperties`. Saved in meta.xml. Additive. | Pending owner review (additive) |
 | 2026-12-15 | F12 (text exports): `exportMarkdown`, `exportHtml`, `sheetAsHtml`, `ExportFormat`. Additive. | Pending owner review (additive) |
 | 2026-12-15 | F12 (Paste Special, replaceAll): `PasteMode`, `pasteSpecial`, `FindOptions`, `replaceAll`, `ClipboardCell.valueInput`. Additive. | Pending owner review (additive) |

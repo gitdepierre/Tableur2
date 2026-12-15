@@ -165,6 +165,16 @@ void writeSheetContent(pugi::xml_node table, const SheetRecord& sheet) {
 
 void writeDataStyle(pugi::xml_node automatic, const NumberFormat& format, std::uint32_t index) {
     if (format.kind == NumberFormatKind::General) return;
+    if (format.kind == NumberFormatKind::Date) {
+        pugi::xml_node style = automatic.append_child("number:date-style");
+        style.append_attribute("style:name") = dataStyleName(index).c_str();
+        style.append_child("number:year").append_attribute("number:style") = "long";
+        style.append_child("number:text").append_child(pugi::node_pcdata).set_value("-");
+        style.append_child("number:month").append_attribute("number:style") = "long";
+        style.append_child("number:text").append_child(pugi::node_pcdata).set_value("-");
+        style.append_child("number:day").append_attribute("number:style") = "long";
+        return;
+    }
     const std::string decimals = std::to_string(format.decimals);
     if (format.kind == NumberFormatKind::Fixed) {
         pugi::xml_node style = automatic.append_child("number:number-style");
@@ -485,6 +495,8 @@ public:
             const std::string styleName = node.attribute("style:name").value();
             if (name == "number:number-style" || name == "number:percentage-style") {
                 dataStyles_[styleName] = readNumberFormat(node, name == "number:percentage-style");
+            } else if (name == "number:date-style") {
+                dataStyles_[styleName] = NumberFormat{NumberFormatKind::Date, 0, false};
             }
         }
         for (pugi::xml_node node : automatic.children("style:style")) {

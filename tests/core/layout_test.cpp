@@ -1,6 +1,8 @@
 // Borders (FR-S01, FR-S04 in part) and hidden rows and columns (FR-E12): changes, undo and the ODS round trip.
 #include "tableur/engine/workbook.h"
 
+#include "date.h"
+
 #include <gtest/gtest.h>
 
 #include <atomic>
@@ -176,6 +178,47 @@ TEST(DocumentProperties, SetUndoAndSaveRoundTrip) {
     Workbook reopened = Workbook::open(folder / "props.ods").value();
     EXPECT_EQ(reopened.properties().title, "Budget");
     EXPECT_EQ(reopened.properties().description, "Quarterly <numbers> & notes");
+    std::error_code ec;
+    fs::remove_all(folder, ec);
+}
+
+TEST(Dates, ParseAndFormatIsoDates) {
+    const double serial = dates::serialFromDate(2026, 12, 15);
+    EXPECT_EQ(dates::parseIsoDate("2026-12-15"), serial);
+    EXPECT_EQ(dates::formatIsoDate(serial), "2026-12-15");
+    EXPECT_FALSE(dates::parseIsoDate("2026-02-30").has_value());   // no such day
+    EXPECT_FALSE(dates::parseIsoDate("2026-13-01").has_value());
+    EXPECT_FALSE(dates::parseIsoDate("2026/12/15").has_value());
+    EXPECT_FALSE(dates::parseIsoDate("1850-01-01").has_value());   // before 1900
+    EXPECT_TRUE(dates::parseIsoDate("2024-02-29").has_value());    // leap day
+    EXPECT_FALSE(dates::parseIsoDate("2025-02-29").has_value());
+}
+
+TEST(Dates, TypedDateIsAStoredSerialWithADateFormat) {
+    Workbook book = Workbook::create().value();
+    const SheetId sheet = book.sheets().front().id;
+    ASSERT_TRUE(book.setCell(sheet, CellAddress{0, 0}, "2026-12-15").ok());
+    const CellView view = book.cell(sheet, CellAddress{0, 0}).value();
+    EXPECT_EQ(view.kind, CellKind::Number);
+    EXPECT_EQ(view.text, "2026-12-15");
+    EXPECT_EQ(view.input, "2026-12-15");
+    const double serial = dates::serialFromDate(2026, 12, 15);
+    ASSERT_TRUE(book.setCell(sheet, CellAddress{1, 0}, "=A1+1").ok());
+    EXPECT_EQ(book.cell(sheet, CellAddress{1, 0}).value().number, serial + 1);  // the new cell has no date format
+}
+
+TEST(Dates, DateFormatSurvivesASave) {
+    static std::atomic<int> counter{0};
+    const fs::path folder = fs::temp_directory_path() / ("tableur-dates-" + std::to_string(::getpid()) + "-" + std::to_string(counter++));
+    fs::create_directories(folder);
+    {
+        Workbook book = Workbook::create().value();
+        const SheetId sheet = book.sheets().front().id;
+        ASSERT_TRUE(book.setCell(sheet, CellAddress{0, 0}, "2026-12-15").ok());
+        ASSERT_TRUE(book.save(folder / "dates.ods").ok());
+    }
+    Workbook reopened = Workbook::open(folder / "dates.ods").value();
+    EXPECT_EQ(reopened.cell(reopened.sheets().front().id, CellAddress{0, 0}).value().text, "2026-12-15");
     std::error_code ec;
     fs::remove_all(folder, ec);
 }
