@@ -5,6 +5,24 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+- Engine: ODS open, save (atomic), recovery copies and preservation of unknown package parts (F6).
+- Engine: CSV and TSV import and export, with separator, decimal mark and encoding (F7).
+- Engine: cell styles and number formats, stored once per style; partial style updates by range (F8).
+- Engine: copy, paste (formulas shift their relative references), paste text and range clearing (F10).
+- UI: Qt window with a painted grid, sheet tabs, formula bar, name box and status line (F9).
+- UI: selection, in-cell editing, Edit commands (Cut, Copy, Paste, Clear), Format commands, CSV import and
+  export, recovery copies every minute with a recovery prompt at start (F10, F11).
+- Tests: 173 core and UI tests, including the PRD section 9 flows and a contract suite that the engine and the
+  fake engine both pass.
+
+### Known limits
+- Opening in LibreOffice Calc is not verified yet (LibreOffice is not installed on the build machine).
+- Dates are shown as serial numbers; date formats are not implemented.
+- Formatting and clearing an area are limited to 1,000,000 cells; whole-column formatting is not supported.
+- Unknown XML inside content.xml is not kept on save; unknown zip parts are.
+- Print, toolbar icons and column or row resizing are not implemented.
+
 ### Changed
 - Fresh start: the first version's engine, UI, tests and scripts were removed. The build configuration
   and the pinned third-party libraries (libzip, pugixml, GoogleTest, Qt) are kept.
