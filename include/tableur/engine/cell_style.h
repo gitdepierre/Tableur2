@@ -32,4 +32,29 @@ struct CellStyle {
     friend bool operator==(const CellStyle&, const CellStyle&) = default;
 };
 
+// A change to some properties of a cell's style. A property that is not set keeps its value (FR-S01 to FR-S04).
+struct StylePatch {
+    std::optional<bool> bold;
+    std::optional<bool> italic;
+    std::optional<std::uint32_t> textColor;
+    std::optional<std::uint32_t> fillColor;
+    bool clearFill = false;  // removes the fill; checked after fillColor
+    std::optional<HorizontalAlign> align;
+    std::optional<NumberFormat> number;
+
+    friend bool operator==(const StylePatch&, const StylePatch&) = default;
+};
+
+// Applies a patch to a style and returns the result.
+inline CellStyle applyPatch(CellStyle style, const StylePatch& patch) {
+    if (patch.bold) style.bold = *patch.bold;
+    if (patch.italic) style.italic = *patch.italic;
+    if (patch.textColor) style.textColor = *patch.textColor;
+    if (patch.fillColor) style.fillColor = *patch.fillColor;
+    if (patch.clearFill) style.fillColor.reset();
+    if (patch.align) style.align = *patch.align;
+    if (patch.number) style.number = *patch.number;
+    return style;
+}
+
 }  // namespace tableur

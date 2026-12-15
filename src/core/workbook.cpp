@@ -237,6 +237,31 @@ struct Workbook::Impl : formula::Resolver {
 
     // Saves the current content so that the command about to run can be undone. Call it after the
     // command is known to succeed, and before it changes anything.
+    // Gives every cell of the area the style that `change` computes from its current style. Stored cells
+    // keep their content; empty cells become styled entries unless the default style results.
+    template <typename Change>
+    void restyle(SheetId sheet, RangeAddress area, Change change) {
+        record(false);
+        SheetEntry* entry = findSheet(sheet);
+        for (std::uint32_t row = area.first.row; row <= area.last.row; ++row) {
+            for (std::uint32_t column = area.first.column; column <= area.last.column; ++column) {
+                const CellAddress at{row, static_cast<std::uint16_t>(column)};
+                if (StoredCell* cell = entry->cells.find(at)) {
+                    cell->style = change(cell->style);
+                } else {
+                    const StyleId style = change(StyleId{});
+                    if (style.value != 0) {
+                        StoredCell styled;  // an empty cell that only carries a style
+                        styled.style = style;
+                        entry->cells.set(at, std::move(styled));
+                    }
+                }
+            }
+        }
+        noteArea(sheet, area);
+        deliver();
+    }
+
     // One cell to write: its new content, and the style to give it. No style keeps the cell's style.
     struct Prepared {
         CellAddress at;
@@ -939,35 +964,53 @@ CellStyle Workbook::style(StyleId id) const {
     return impl_->styles.get(id);
 }
 
-Result<void> Workbook::setStyle(SheetId sheet, RangeAddress area, const CellStyle& style) {
-    if (!impl_->findSheet(sheet)) return error(EngineError::Code::NoSuchSheet, "no sheet with this id");
+namespace {
+
+// Formatting writes a style to every cell of the area, so an area is limited. Whole columns are not supported yet.
+constexpr std::uint64_t kMaxFormattedCells = 1'000'000;
+
+Result<void> checkStyleArea(RangeAddress area) {
     if (!area.isValid() || area.last.row < area.first.row || area.last.column < area.first.column) {
         return error(EngineError::Code::OutOfRange, "range is outside the sheet limits");
     }
-    if (style.number.decimals > 15 || style.textColor > 0xFFFFFF ||
-        (style.fillColor && *style.fillColor > 0xFFFFFF)) {
-        return error(EngineError::Code::OutOfRange, "style value is out of range");
-    }
-
-    const StyleId id = impl_->styles.intern(style);
-    impl_->record(false);
-    Impl::SheetEntry* entry = impl_->findSheet(sheet);
-    for (std::uint32_t row = area.first.row; row <= area.last.row; ++row) {
-        for (std::uint32_t column = area.first.column; column <= area.last.column; ++column) {
-            const CellAddress at{row, static_cast<std::uint16_t>(column)};
-            if (StoredCell* cell = entry->cells.find(at)) {
-                cell->style = id;
-            } else if (id.value != 0) {
-                StoredCell styled;  // an empty cell that only carries a style
-                styled.style = id;
-                entry->cells.set(at, std::move(styled));
-            }
-        }
-    }
-    impl_->noteArea(sheet, area);
-    impl_->deliver();
+    const std::uint64_t cells = static_cast<std::uint64_t>(area.last.row - area.first.row + 1) *
+                                (area.last.column - area.first.column + 1);
+    if (cells > kMaxFormattedCells) return error(EngineError::Code::OutOfRange, "the range is too large to format");
     return {};
 }
+
+bool isValidStyle(const CellStyle& style) {
+    return style.number.decimals <= 15 && style.textColor <= 0xFFFFFF &&
+           (!style.fillColor || *style.fillColor <= 0xFFFFFF);
+}
+
+}  // namespace
+
+Result<void> Workbook::setStyle(SheetId sheet, RangeAddress area, const CellStyle& style) {
+    if (!impl_->findSheet(sheet)) return error(EngineError::Code::NoSuchSheet, "no sheet with this id");
+    if (auto ok = checkStyleArea(area); !ok) return ok.error();
+    if (!isValidStyle(style)) return error(EngineError::Code::OutOfRange, "style value is out of range");
+    const StyleId id = impl_->styles.intern(style);
+    impl_->restyle(sheet, area, [id](StyleId) { return id; });
+    return {};
+}
+
+Result<void> Workbook::formatRange(SheetId sheet, RangeAddress area, const StylePatch& patch) {
+    if (!impl_->findSheet(sheet)) return error(EngineError::Code::NoSuchSheet, "no sheet with this id");
+    if (auto ok = checkStyleArea(area); !ok) return ok.error();
+    if (patch.fillColor && *patch.fillColor > 0xFFFFFF) {
+        return error(EngineError::Code::OutOfRange, "colour is not 0xRRGGBB");
+    }
+    if (patch.textColor && *patch.textColor > 0xFFFFFF) {
+        return error(EngineError::Code::OutOfRange, "colour is not 0xRRGGBB");
+    }
+    if (patch.number && patch.number->decimals > 15) return error(EngineError::Code::OutOfRange, "decimals are above 15");
+    impl_->restyle(sheet, area, [&](StyleId current) {
+        return impl_->styles.intern(applyPatch(impl_->styles.get(current), patch));
+    });
+    return {};
+}
+
 
 Result<std::vector<CellView>> Workbook::range(SheetId sheet, RangeAddress area) const {
     if (!area.isValid()) return error(EngineError::Code::OutOfRange, "range is outside the sheet limits");

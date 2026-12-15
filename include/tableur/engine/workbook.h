@@ -120,6 +120,8 @@ public:
     // a style to every cell in the area, including empty ones, and is undoable.
     CellStyle style(StyleId id) const;
     Result<void> setStyle(SheetId sheet, RangeAddress area, const CellStyle& style);
+    // Changes only the properties the patch sets, in each cell of the area. One undo step.
+    Result<void> formatRange(SheetId sheet, RangeAddress area, const StylePatch& patch);
 
     // Rows and columns (FR-E11). Cells move, and references to moved cells follow them. A reference
     // to a deleted cell becomes #REF!. Returns OutOfRange when cells would be pushed off the sheet.

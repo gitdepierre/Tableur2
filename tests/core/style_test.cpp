@@ -189,5 +189,55 @@ TEST(Styles, CsvExportUsesFormattedText) {
     fs::remove_all(folder);
 }
 
+TEST(Styles, FormatChangesOnlyTheProperties) {
+    Workbook book = Workbook::create().value();
+    const SheetId sheet = book.sheets().front().id;
+    ASSERT_TRUE(book.setCell(sheet, CellAddress{0, 0}, "a").ok());
+    CellStyle colours;
+    colours.textColor = 0xFF0000;
+    colours.fillColor = 0x00FF00;
+    ASSERT_TRUE(book.setStyle(sheet, RangeAddress{CellAddress{0, 0}, CellAddress{0, 0}}, colours).ok());
+
+    StylePatch bold;
+    bold.bold = true;
+    ASSERT_TRUE(book.formatRange(sheet, RangeAddress{CellAddress{0, 0}, CellAddress{1, 1}}, bold).ok());
+
+    const CellStyle kept = book.style(book.cell(sheet, CellAddress{0, 0}).value().style);
+    EXPECT_TRUE(kept.bold);
+    EXPECT_EQ(kept.textColor, 0xFF0000u);  // not reset by the bold change
+    ASSERT_TRUE(kept.fillColor.has_value());
+    EXPECT_TRUE(book.style(book.cell(sheet, CellAddress{1, 1}).value().style).bold);  // empty cells too
+
+    ASSERT_TRUE(book.undo().ok());
+    EXPECT_FALSE(book.style(book.cell(sheet, CellAddress{1, 1}).value().style).bold);
+}
+
+TEST(Styles, PatchCanClearTheFill) {
+    Workbook book = Workbook::create().value();
+    const SheetId sheet = book.sheets().front().id;
+    CellStyle filled;
+    filled.fillColor = 0x123456;
+    ASSERT_TRUE(book.setStyle(sheet, RangeAddress{CellAddress{0, 0}, CellAddress{0, 0}}, filled).ok());
+    StylePatch clear;
+    clear.clearFill = true;
+    ASSERT_TRUE(book.formatRange(sheet, RangeAddress{CellAddress{0, 0}, CellAddress{0, 0}}, clear).ok());
+    EXPECT_FALSE(book.style(book.cell(sheet, CellAddress{0, 0}).value().style).fillColor.has_value());
+}
+
+TEST(Styles, FormatRejectsBadInputAndHugeAreas) {
+    Workbook book = Workbook::create().value();
+    const SheetId sheet = book.sheets().front().id;
+    StylePatch badColour;
+    badColour.textColor = 0x1000000;
+    EXPECT_EQ(book.formatRange(sheet, RangeAddress{CellAddress{0, 0}, CellAddress{0, 0}}, badColour).error().code,
+              EngineError::Code::OutOfRange);
+    StylePatch bold;
+    bold.bold = true;
+    EXPECT_EQ(book.formatRange(sheet, RangeAddress{CellAddress{0, 0}, CellAddress{kMaxRows - 1, kMaxColumns - 1}}, bold)
+                  .error()
+                  .code,
+              EngineError::Code::OutOfRange);
+}
+
 }  // namespace
 }  // namespace tableur

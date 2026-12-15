@@ -143,8 +143,13 @@ after the call; it does not read the engine again to find what changed.
 - `CellView.text` is formatted with the cell's number format. `CellView.number` is the unformatted value.
 - Setting a style is a command: `setStyle(sheet, area, CellStyle)`. It applies to empty cells too, and it is
   undoable. Out-of-range values (decimals above 15, colours above 0xFFFFFF) are rejected with OutOfRange.
+- `formatRange(sheet, area, StylePatch)` changes only the properties the patch sets, in every cell of the area.
+  One undo step. `StylePatch` fields are optional: `bold`, `italic`, `textColor`, `fillColor`, `align`, `number`,
+  and `clearFill` removes the fill. `applyPatch` shows the rule for one style.
 - Editing a cell keeps its style. Clearing a cell removes its content but keeps a non-default style, as
   spreadsheets do. Dates are still shown as serial numbers; date formats are not part of F8.
+- Formatting writes a style to each cell of the area, so an area is limited to 1,000,000 cells. Formatting a
+  whole column is not supported yet (it needs column-level styles).
 
 ## 5a. Clipboard and editing (F10)
 
@@ -197,6 +202,7 @@ Adopted:
 |---|---|---|
 | 2026-12-15 | Draft created from ADR-0018. | Owner (ADR-0018 validated) |
 | 2026-12-15 | API review rule (section 9) approved. | Owner |
+| 2026-12-15 | F8 (formatting): `StylePatch`, `applyPatch`, `Workbook::formatRange`. Additive. Areas are limited to 1,000,000 cells. | Pending owner review (additive) |
 | 2026-12-15 | F10: `CellView::input`, `copy`, `paste`, `pasteText`, `clearRange`, `ClipboardCell`, `ClipboardPayload`. Additive. Paste shifts relative references and keeps `$` parts. | Pending owner review (additive) |
 | 2026-12-15 | F8: `CellStyle`, `NumberFormat`, `HorizontalAlign`, `Workbook::style`, `setStyle`. `CellView.text` now uses the number format. Styles are saved as ODS automatic styles and data styles. Additive. CSV export writes formatted text. | Pending owner review (additive) |
 | 2026-12-15 | F7: `importCsv` and `exportCsv` added, with `CsvOptions` and `TextEncoding` (UTF-8, Windows-1252, Automatic). Covers TSV with a tab separator. Imported fields that start with "=" stay text. Additive. | Pending owner review (additive) |
