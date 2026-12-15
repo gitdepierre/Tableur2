@@ -2,10 +2,14 @@
 
 #include <QAction>
 #include <QCloseEvent>
+#include <QEvent>
 #include <QFileDialog>
 #include <QFileInfo>
+#include <QHBoxLayout>
+#include <QKeyEvent>
 #include <QKeySequence>
 #include <QLabel>
+#include <QLineEdit>
 #include <QMenu>
 #include <QMenuBar>
 #include <QMessageBox>
@@ -36,6 +40,8 @@ QString describe(const EngineError& error) {
             return QObject::tr("A sheet with this name already exists.");
         case EngineError::Code::InvalidName:
             return QObject::tr("The sheet name contains characters that are not allowed.");
+        case EngineError::Code::InvalidFormula:
+            return QObject::tr("The formula is not valid.");
         default:
             return QString::fromStdString(error.message);
     }
@@ -48,6 +54,8 @@ MainWindow::MainWindow(QWidget* parent)
       session_(new DocumentSession(this)),
       grid_(new GridView),
       tabs_(new QTabBar),
+      formulaBar_(new QLineEdit),
+      nameBox_(new QLabel),
       status_(new QLabel),
       undoAction_(nullptr),
       redoAction_(nullptr),
@@ -56,8 +64,7 @@ MainWindow::MainWindow(QWidget* parent)
     resize(1000, 640);
 
     // Adds a menu command with a standard shortcut. The shortcut is the platform's own.
-    const auto addCommand = [this](QMenu* menu, const QString& text, QKeySequence::StandardKey key,
-                                   auto slot) {
+    const auto addCommand = [this](QMenu* menu, const QString& text, QKeySequence::StandardKey key, auto slot) {
         QAction* action = menu->addAction(text);
         action->setShortcut(key);
         connect(action, &QAction::triggered, this, slot);
@@ -73,21 +80,37 @@ MainWindow::MainWindow(QWidget* parent)
     file->addSeparator();
     addCommand(file, tr("&Quit"), QKeySequence::Quit, [this] { close(); });
 
+    // Cut, copy and paste go through the grid, which also handles them inside the cell editor.
     QMenu* edit = menuBar()->addMenu(tr("&Edit"));
     undoAction_ = addCommand(edit, tr("&Undo"), QKeySequence::Undo, [this] { undo(); });
     redoAction_ = addCommand(edit, tr("&Redo"), QKeySequence::Redo, [this] { redo(); });
+    edit->addSeparator();
+    addCommand(edit, tr("Cu&t"), QKeySequence::Cut, [this] { grid_->cutSelection(); });
+    addCommand(edit, tr("&Copy"), QKeySequence::Copy, [this] { grid_->copySelection(); });
+    addCommand(edit, tr("&Paste"), QKeySequence::Paste, [this] { grid_->pasteAtCursor(); });
+    addCommand(edit, tr("Clear &Contents"), QKeySequence::Delete, [this] { grid_->clearSelection(); });
 
-    // Sheet tabs above the grid; the cell line is in the status bar.
+    // Sheet tabs, then the name box and formula bar, then the grid. The cell line is in the status bar.
     tabs_->setObjectName("sheetTabs");
     tabs_->setExpanding(false);
     grid_->setObjectName("grid");
+    formulaBar_->setObjectName("formulaBar");
+    formulaBar_->installEventFilter(this);
+    nameBox_->setObjectName("nameBox");
+    nameBox_->setMinimumWidth(80);
+    auto* formulaRow = new QHBoxLayout;
+    formulaRow->setContentsMargins(4, 2, 4, 2);
+    formulaRow->addWidget(nameBox_);
+    formulaRow->addWidget(formulaBar_, 1);
     auto* central = new QWidget(this);
     auto* layout = new QVBoxLayout(central);
     layout->setContentsMargins(0, 0, 0, 0);
     layout->setSpacing(0);
     layout->addWidget(tabs_);
+    layout->addLayout(formulaRow);
     layout->addWidget(grid_, 1);
     setCentralWidget(central);
+
     status_->setObjectName("cellStatus");
     statusBar()->addPermanentWidget(status_);
 
@@ -98,14 +121,33 @@ MainWindow::MainWindow(QWidget* parent)
     // The session tells the grid when the workbook is about to be replaced, so the grid can detach from it.
     connect(session_, &DocumentSession::aboutToReplace, this, [this] { grid_->detach(); });
     connect(session_, &DocumentSession::replaced, this, &MainWindow::refreshSheets);
-    connect(grid_, &GridView::currentCellChanged, this, [this](CellAddress) { updateStatus(); });
+
+    connect(grid_, &GridView::currentCellChanged, this, [this](CellAddress) {
+        updateFormulaBar();
+        updateStatus();
+    });
+    // The formula bar shows the cell editor's text while a cell is being edited, and the cell's input otherwise.
+    connect(grid_, &GridView::editTextChanged, this, [this](const QString& text) {
+        if (formulaBar_->text() == text) return;  // the user is typing here; keep the cursor where it is
+        formulaBar_->blockSignals(true);
+        formulaBar_->setText(text);
+        formulaBar_->blockSignals(false);
+    });
+    connect(grid_, &GridView::commandFailed, this, [this](const QString& action, const EngineError& error) {
+        reportError(action, error);
+    });
     connect(grid_, &GridView::workbookChanged, this, [this] {
         updateCommands();
+        updateFormulaBar();
         updateStatus();
         setWindowModified(session_->hasUnsavedChanges());
     });
+    connect(formulaBar_, &QLineEdit::textEdited, this, [this](const QString& text) { grid_->setEditText(text); });
+    connect(formulaBar_, &QLineEdit::returnPressed, this, [this] {
+        if (grid_->commitEdit()) grid_->setFocus();
+    });
 
-    if (auto created = session_->newWorkbook(); !created) showError(tr("Create workbook"), created.error());
+    if (auto created = session_->newWorkbook(); !created) reportError(tr("Create workbook"), created.error());
     grid_->setFocus();
 }
 
@@ -113,22 +155,34 @@ MainWindow::~MainWindow() {
     grid_->detach();
 }
 
+bool MainWindow::eventFilter(QObject* watched, QEvent* event) {
+    // Escape in the formula bar cancels the edit, as it does in the cell.
+    if (watched == formulaBar_ && event->type() == QEvent::KeyPress &&
+        static_cast<QKeyEvent*>(event)->key() == Qt::Key_Escape) {
+        grid_->cancelEdit();
+        grid_->setFocus();
+        return true;
+    }
+    return QMainWindow::eventFilter(watched, event);
+}
+
 void MainWindow::newDocument() {
     if (!confirmDiscardChanges()) return;
-    if (auto created = session_->newWorkbook(); !created) showError(tr("Create workbook"), created.error());
+    if (auto created = session_->newWorkbook(); !created) reportError(tr("Create workbook"), created.error());
 }
 
 void MainWindow::openDocument() {
     if (!confirmDiscardChanges()) return;
     const QString file = QFileDialog::getOpenFileName(this, tr("Open"), QString(), tr(kOdsFilter));
     if (file.isEmpty()) return;
-    if (auto opened = session_->open(file); !opened) showError(tr("Open %1").arg(file), opened.error());
+    if (auto opened = session_->open(file); !opened) reportError(tr("Open %1").arg(file), opened.error());
 }
 
 bool MainWindow::saveDocument() {
+    if (grid_->isEditing() && !grid_->commitEdit()) return false;
     if (session_->path().isEmpty()) return saveDocumentAs();
     if (auto saved = session_->save(); !saved) {
-        showError(tr("Save"), saved.error());
+        reportError(tr("Save"), saved.error());
         return false;
     }
     setWindowModified(session_->hasUnsavedChanges());
@@ -136,10 +190,11 @@ bool MainWindow::saveDocument() {
 }
 
 bool MainWindow::saveDocumentAs() {
+    if (grid_->isEditing() && !grid_->commitEdit()) return false;
     const QString file = QFileDialog::getSaveFileName(this, tr("Save As"), session_->path(), tr(kOdsFilter));
     if (file.isEmpty()) return false;
     if (auto saved = session_->saveAs(file); !saved) {
-        showError(tr("Save %1").arg(file), saved.error());
+        reportError(tr("Save %1").arg(file), saved.error());
         return false;
     }
     setWindowModified(session_->hasUnsavedChanges());
@@ -147,14 +202,16 @@ bool MainWindow::saveDocumentAs() {
 }
 
 void MainWindow::undo() {
+    if (grid_->isEditing()) grid_->cancelEdit();
     if (!session_->workbook()) return;
-    if (auto done = session_->workbook()->undo(); !done) showError(tr("Undo"), done.error());
+    if (auto done = session_->workbook()->undo(); !done) reportError(tr("Undo"), done.error());
     refreshSheets();
 }
 
 void MainWindow::redo() {
+    if (grid_->isEditing()) grid_->cancelEdit();
     if (!session_->workbook()) return;
-    if (auto done = session_->workbook()->redo(); !done) showError(tr("Redo"), done.error());
+    if (auto done = session_->workbook()->redo(); !done) reportError(tr("Redo"), done.error());
     refreshSheets();
 }
 
@@ -167,6 +224,7 @@ void MainWindow::closeEvent(QCloseEvent* event) {
 }
 
 bool MainWindow::confirmDiscardChanges() {
+    if (grid_->isEditing() && !grid_->commitEdit()) return false;
     if (!session_->hasUnsavedChanges()) return true;
     QMessageBox box(this);
     box.setIcon(QMessageBox::Warning);
@@ -184,6 +242,7 @@ bool MainWindow::confirmDiscardChanges() {
 void MainWindow::showSheet(SheetId sheet) {
     currentSheet_ = sheet;
     if (session_->workbook()) grid_->attach(session_->workbook(), sheet);
+    updateFormulaBar();
     updateStatus();
 }
 
@@ -222,6 +281,26 @@ void MainWindow::updateCommands() {
     redoAction_->setEnabled(book && book->canRedo());
 }
 
+// The formula bar shows what the cell holds, unless the cell is being edited (then the editor's text is shown).
+void MainWindow::updateFormulaBar() {
+    const CellAddress at = grid_->currentCell();
+    const RangeAddress area = grid_->selection();
+    QString name = QString::fromStdString(toA1(area.first));
+    if (area.first != area.last) name += ":" + QString::fromStdString(toA1(area.last));
+    nameBox_->setText(name);
+
+    if (grid_->isEditing()) return;
+    QString text;
+    if (session_->workbook()) {
+        if (const auto cell = session_->workbook()->cell(currentSheet_, at)) {
+            text = QString::fromUtf8(cell.value().input.data(), static_cast<qsizetype>(cell.value().input.size()));
+        }
+    }
+    formulaBar_->blockSignals(true);
+    formulaBar_->setText(text);
+    formulaBar_->blockSignals(false);
+}
+
 void MainWindow::updateStatus() {
     const CellAddress at = grid_->currentCell();
     QString text = QString::fromStdString(toA1(at));
@@ -233,7 +312,7 @@ void MainWindow::updateStatus() {
     status_->setText(text);
 }
 
-void MainWindow::showError(const QString& action, const EngineError& error) {
+void MainWindow::reportError(const QString& action, const EngineError& error) {
     QMessageBox::warning(this, tr("Tableur"), tr("%1 failed.\n\n%2").arg(action, describe(error)));
 }
 

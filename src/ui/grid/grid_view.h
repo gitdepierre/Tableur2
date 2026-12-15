@@ -3,16 +3,19 @@
 #include <optional>
 
 #include <QAbstractScrollArea>
-
-class QPainter;
+#include <QString>
 
 #include "tableur/engine/address.h"
+#include "tableur/engine/result.h"
 #include "tableur/engine/workbook.h"
+
+class QLineEdit;
 
 namespace tableur::ui {
 
-// The spreadsheet grid. It paints the visible cells of one sheet and reads them from the engine through
-// the public API (ADR-0005, ADR-0018). It repaints when the engine reports a change.
+// The spreadsheet grid. It paints the visible cells of one sheet and reads them from the engine through the
+// public API (ADR-0005, ADR-0018). It selects ranges, edits cells in place, and copies and pastes. It
+// repaints when the engine reports a change.
 class GridView : public QAbstractScrollArea {
     Q_OBJECT
 
@@ -25,14 +28,35 @@ public:
     void attach(Workbook* book, SheetId sheet);
     void detach();
 
+    // The active cell (the one the cursor is on) and the selected range that contains it.
     CellAddress currentCell() const { return current_; }
-    void setCurrentCell(CellAddress at);
+    RangeAddress selection() const;
+    void setCurrentCell(CellAddress at);  // selects one cell
 
     // The text the engine shows for a cell, or empty when there is no sheet.
     std::string cellText(CellAddress at) const;
 
+    // Editing. Typing on a selected cell starts an edit, F2 or a double click edits the current content.
+    bool isEditing() const { return editing_; }
+    void startEditing(std::optional<QString> replacement = std::nullopt);
+    void setEditText(const QString& text);  // from the formula bar
+    QString editText() const;
+    // Writes the edit to the engine. Returns false, and keeps the edit open, when the engine refuses it.
+    bool commitEdit();
+    void cancelEdit();
+
+    // Clipboard and clearing. The selection is copied as text for other applications, and as cells with
+    // formulas and styles for paste inside the application (FR-E05).
+    void copySelection();
+    void cutSelection();
+    void pasteAtCursor();
+    void clearSelection();
+
 signals:
     void currentCellChanged(CellAddress at);
+    void editTextChanged(const QString& text);
+    // A command the engine refused. The window shows it.
+    void commandFailed(const QString& action, const tableur::EngineError& error);
     // The workbook changed, through this sheet or any other. The window updates its commands from it.
     void workbookChanged();
 
@@ -40,18 +64,38 @@ protected:
     void paintEvent(QPaintEvent* event) override;
     void resizeEvent(QResizeEvent* event) override;
     void mousePressEvent(QMouseEvent* event) override;
+    void mouseMoveEvent(QMouseEvent* event) override;
+    void mouseReleaseEvent(QMouseEvent* event) override;
+    void mouseDoubleClickEvent(QMouseEvent* event) override;
+    bool event(QEvent* event) override;
     void keyPressEvent(QKeyEvent* event) override;
+    bool eventFilter(QObject* watched, QEvent* event) override;
 
 private:
     void updateScrollBars();
     void ensureVisible(CellAddress at);
+    void moveCursor(int rowStep, int columnStep, bool extend);
+    void extendSelectionTo(CellAddress at);
+    void updateEditorGeometry();
+    void finishEditing();
     void paintHeaders(QPainter& painter, int firstColumn, int lastColumn, int firstRow, int lastRow) const;
     void paintCells(QPainter& painter, int firstColumn, int lastColumn, int firstRow, int lastRow) const;
+    void reportFailure(const QString& action, const EngineError& error);
 
     Workbook* book_ = nullptr;
     SheetId sheet_;
     std::optional<ListenerId> listener_;
     CellAddress current_;
+    CellAddress anchor_;          // the other corner of the selection; equal to current_ when one cell is selected
+    bool dragging_ = false;
+
+    bool editing_ = false;
+    bool forwardingKey_ = false;  // a key is being passed to the editor; stops the key from looping back
+    CellAddress editCell_;
+    QLineEdit* editor_ = nullptr;
+
+    // The last copy made inside the application. Pasted as it is while the system clipboard still holds its text.
+    std::optional<ClipboardPayload> copied_;
 };
 
 }  // namespace tableur::ui

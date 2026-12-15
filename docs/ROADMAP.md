@@ -28,7 +28,7 @@ Rules that apply to every milestone:
 | F7 | CSV | Import and export, separator, encoding and decimal mark (FR-F04). | Done |
 | F8 | Styles | `StylePool`, number formats, fonts, colours, alignment (ADR-0016). | Done |
 | F9 | Fake engine and UI shell | `tests/fakes` fake workbook passing the same contract tests. Qt Widgets window, grid, and menus built on the public API only. Note: UI tests run on the real engine offscreen; the fake passes the same contract tests. | Done |
-| F10 | Editing UI | Grid selection, cell and formula bar editing, copy and paste, undo and redo from the UI. | Planned |
+| F10 | Editing UI | Grid selection, cell and formula bar editing, copy and paste, undo and redo from the UI. | Done |
 | F11 | MVP check | Key flows in [PRD section 9](PRD.md) checked on screen. Tag `v0.1.0`. | Planned |
 
 Phase P2 (Calc parity for daily work) and P3 (advanced features) follow after F11, one milestone list per phase, and

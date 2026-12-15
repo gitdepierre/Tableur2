@@ -2,12 +2,17 @@
 
 #include <algorithm>
 
+#include <QClipboard>
 #include <QColor>
+#include <QCoreApplication>
+#include <QEvent>
 #include <QFont>
+#include <QGuiApplication>
 #include <QKeyEvent>
+#include <QLineEdit>
 #include <QMouseEvent>
-#include <QPaintEvent>
 #include <QPainter>
+#include <QPaintEvent>
 #include <QPen>
 #include <QResizeEvent>
 #include <QScrollBar>
@@ -21,6 +26,7 @@ constexpr int kTextMargin = 4;
 const QColor kGridLine(0xd0, 0xd0, 0xd0);
 const QColor kHeaderFill(0xf0, 0xf0, 0xf0);
 const QColor kSelection(0x1f, 0x6f, 0xeb);
+const QColor kSelectionTint(0x1f, 0x6f, 0xeb, 40);
 
 QColor colourOf(std::uint32_t rgb) {
     return QColor(static_cast<int>((rgb >> 16) & 0xff), static_cast<int>((rgb >> 8) & 0xff),
@@ -58,6 +64,17 @@ QString columnLabel(std::uint16_t column) {
     return QString::fromStdString(a1.substr(0, a1.find_first_of("0123456789")));
 }
 
+CellAddress clampedTo(std::int64_t row, std::int64_t column) {
+    row = std::clamp<std::int64_t>(row, 0, static_cast<std::int64_t>(kMaxRows) - 1);
+    column = std::clamp<std::int64_t>(column, 0, static_cast<std::int64_t>(kMaxColumns) - 1);
+    return CellAddress{static_cast<std::uint32_t>(row), static_cast<std::uint16_t>(column)};
+}
+
+bool contains(const RangeAddress& area, CellAddress at) {
+    return at.row >= area.first.row && at.row <= area.last.row && at.column >= area.first.column &&
+           at.column <= area.last.column;
+}
+
 }  // namespace
 
 GridView::GridView(QWidget* parent) : QAbstractScrollArea(parent) {
@@ -66,8 +83,14 @@ GridView::GridView(QWidget* parent) : QAbstractScrollArea(parent) {
     setVerticalScrollBarPolicy(Qt::ScrollBarAsNeeded);
     horizontalScrollBar()->setSingleStep(GridGeometry::kCellWidth);
     verticalScrollBar()->setSingleStep(GridGeometry::kCellHeight);
-    connect(horizontalScrollBar(), &QScrollBar::valueChanged, viewport(), qOverload<>(&QWidget::update));
-    connect(verticalScrollBar(), &QScrollBar::valueChanged, viewport(), qOverload<>(&QWidget::update));
+    connect(horizontalScrollBar(), &QScrollBar::valueChanged, this, [this] {
+        updateEditorGeometry();
+        viewport()->update();
+    });
+    connect(verticalScrollBar(), &QScrollBar::valueChanged, this, [this] {
+        updateEditorGeometry();
+        viewport()->update();
+    });
 }
 
 GridView::~GridView() {
@@ -87,23 +110,57 @@ void GridView::attach(Workbook* book, SheetId sheet) {
 }
 
 void GridView::detach() {
+    if (editing_) cancelEdit();
     if (book_ && listener_) book_->removeChangeListener(*listener_);
     listener_.reset();
     book_ = nullptr;
 }
 
+RangeAddress GridView::selection() const {
+    return RangeAddress{
+        CellAddress{std::min(current_.row, anchor_.row), std::min(current_.column, anchor_.column)},
+        CellAddress{std::max(current_.row, anchor_.row), std::max(current_.column, anchor_.column)}};
+}
+
 void GridView::setCurrentCell(CellAddress at) {
-    if (!at.isValid() || at == current_) return;
+    if (!at.isValid()) return;
+    const bool changed = at != current_ || at != anchor_;
     current_ = at;
+    anchor_ = at;
     ensureVisible(at);
-    viewport()->update();
-    emit currentCellChanged(at);
+    if (changed) {
+        viewport()->update();
+        emit currentCellChanged(at);
+    }
 }
 
 std::string GridView::cellText(CellAddress at) const {
     if (!book_) return {};
     const auto cell = book_->cell(sheet_, at);
     return cell ? cell.value().text : std::string{};
+}
+
+// ---- Selection and scrolling ------------------------------------------------------------------
+
+void GridView::moveCursor(int rowStep, int columnStep, bool extend) {
+    const CellAddress target = clampedTo(static_cast<std::int64_t>(current_.row) + rowStep,
+                                         static_cast<std::int64_t>(current_.column) + columnStep);
+    if (extend) {
+        extendSelectionTo(target);
+    } else {
+        setCurrentCell(target);
+    }
+}
+
+// Moves the cursor and keeps the anchor, so the range runs from the anchor to the cursor.
+void GridView::extendSelectionTo(CellAddress at) {
+    if (at == current_) return;
+    const CellAddress anchor = anchor_;
+    current_ = at;
+    anchor_ = anchor;
+    ensureVisible(at);
+    viewport()->update();
+    emit currentCellChanged(at);
 }
 
 void GridView::updateScrollBars() {
@@ -126,6 +183,8 @@ void GridView::ensureVisible(CellAddress at) {
     if (rect.y < v->value()) v->setValue(rect.y);
     if (rect.y + rect.height > v->value() + availableHeight) v->setValue(rect.y + rect.height - availableHeight);
 }
+
+// ---- Painting ---------------------------------------------------------------------------------
 
 void GridView::paintEvent(QPaintEvent*) {
     QPainter painter(viewport());
@@ -158,11 +217,13 @@ void GridView::paintCells(QPainter& painter, int firstColumn, int lastColumn, in
         if (auto read = book_->range(sheet_, area)) cells = std::move(read).value();
     }
     const int columns = lastColumn - firstColumn + 1;
+    const RangeAddress selected = selection();
 
     painter.setPen(kGridLine);
     for (int row = firstRow; row <= lastRow; ++row) {
         for (int column = firstColumn; column <= lastColumn; ++column) {
-            const GridGeometry::Rect rect = GridGeometry::cellRect(CellAddress{static_cast<std::uint32_t>(row), static_cast<std::uint16_t>(column)});
+            const CellAddress at{static_cast<std::uint32_t>(row), static_cast<std::uint16_t>(column)};
+            const GridGeometry::Rect rect = GridGeometry::cellRect(at);
             const QRect screen(GridGeometry::kHeaderWidth + rect.x - offsetX, GridGeometry::kHeaderHeight + rect.y - offsetY,
                                rect.width, rect.height);
             painter.drawRect(screen.adjusted(0, 0, -1, -1));
@@ -172,6 +233,7 @@ void GridView::paintCells(QPainter& painter, int firstColumn, int lastColumn, in
             const CellView& cell = cells[index];
             const CellStyle style = book_->style(cell.style);
             if (style.fillColor) painter.fillRect(screen.adjusted(1, 1, 0, 0), colourOf(*style.fillColor));
+            if (contains(selected, at)) painter.fillRect(screen.adjusted(1, 1, 0, 0), kSelectionTint);
 
             if (cell.text.empty()) continue;
             QFont font = painter.font();
@@ -186,7 +248,7 @@ void GridView::paintCells(QPainter& painter, int firstColumn, int lastColumn, in
         }
     }
 
-    // The current cell has a heavier outline, when it is on screen.
+    // The active cell has a heavier outline, when it is on screen.
     if (current_.row >= static_cast<std::uint32_t>(firstRow) && current_.row <= static_cast<std::uint32_t>(lastRow) &&
         current_.column >= firstColumn && current_.column <= lastColumn) {
         const GridGeometry::Rect rect = GridGeometry::cellRect(current_);
@@ -201,19 +263,22 @@ void GridView::paintHeaders(QPainter& painter, int firstColumn, int lastColumn, 
     const int offsetY = verticalScrollBar()->value();
     painter.setPen(kGridLine);
 
-    // Corner and column letters, which move with the horizontal scroll only.
+    // The corner and the headers stay in place while the cells scroll.
     painter.fillRect(QRect(0, 0, viewport()->width(), GridGeometry::kHeaderHeight), kHeaderFill);
     painter.fillRect(QRect(0, 0, GridGeometry::kHeaderWidth, viewport()->height()), kHeaderFill);
     for (int column = firstColumn; column <= lastColumn; ++column) {
         const int x = GridGeometry::kHeaderWidth + GridGeometry::columnLeft(static_cast<std::uint16_t>(column)) - offsetX;
         const QRect cell(x, 0, GridGeometry::kCellWidth, GridGeometry::kHeaderHeight);
-        painter.setPen(column == current_.column ? kSelection : Qt::black);
+        const bool active = column >= selection().first.column && column <= selection().last.column;
+        painter.setPen(active ? kSelection : Qt::black);
         painter.drawText(cell, Qt::AlignCenter, columnLabel(static_cast<std::uint16_t>(column)));
     }
     for (int row = firstRow; row <= lastRow; ++row) {
         const int y = GridGeometry::kHeaderHeight + GridGeometry::rowTop(static_cast<std::uint32_t>(row)) - offsetY;
         const QRect cell(0, y, GridGeometry::kHeaderWidth, GridGeometry::kCellHeight);
-        painter.setPen(static_cast<std::uint32_t>(row) == current_.row ? kSelection : Qt::black);
+        const bool active = static_cast<std::uint32_t>(row) >= selection().first.row &&
+                            static_cast<std::uint32_t>(row) <= selection().last.row;
+        painter.setPen(active ? kSelection : Qt::black);
         painter.drawText(cell, Qt::AlignCenter, QString::number(row + 1));
     }
     painter.setPen(kGridLine);
@@ -224,40 +289,279 @@ void GridView::paintHeaders(QPainter& painter, int firstColumn, int lastColumn, 
 void GridView::resizeEvent(QResizeEvent* event) {
     QAbstractScrollArea::resizeEvent(event);
     updateScrollBars();
+    updateEditorGeometry();
 }
 
+// ---- Mouse ------------------------------------------------------------------------------------
+
+namespace {
+
+// The cell under a point of the viewport, or nothing on the headers or outside the sheet.
+std::optional<CellAddress> cellUnder(const QPoint& point, int offsetX, int offsetY) {
+    if (point.x() < GridGeometry::kHeaderWidth || point.y() < GridGeometry::kHeaderHeight) return std::nullopt;
+    return GridGeometry::cellAt(point.x() - GridGeometry::kHeaderWidth + offsetX,
+                                point.y() - GridGeometry::kHeaderHeight + offsetY);
+}
+
+}  // namespace
+
 void GridView::mousePressEvent(QMouseEvent* event) {
-    const QPoint point = event->position().toPoint();
-    if (point.x() < GridGeometry::kHeaderWidth || point.y() < GridGeometry::kHeaderHeight) return;
-    const int x = point.x() - GridGeometry::kHeaderWidth + horizontalScrollBar()->value();
-    const int y = point.y() - GridGeometry::kHeaderHeight + verticalScrollBar()->value();
-    if (const auto cell = GridGeometry::cellAt(x, y)) setCurrentCell(*cell);
     setFocus();
+    if (editing_ && !commitEdit()) return;
+    const auto cell = cellUnder(event->position().toPoint(), horizontalScrollBar()->value(), verticalScrollBar()->value());
+    if (!cell) return;
+    if (event->modifiers() & Qt::ShiftModifier) {
+        extendSelectionTo(*cell);
+    } else {
+        setCurrentCell(*cell);
+    }
+    dragging_ = true;
+}
+
+void GridView::mouseMoveEvent(QMouseEvent* event) {
+    if (!dragging_ || !(event->buttons() & Qt::LeftButton)) return;
+    const auto cell = cellUnder(event->position().toPoint(), horizontalScrollBar()->value(), verticalScrollBar()->value());
+    if (cell) extendSelectionTo(*cell);
+}
+
+void GridView::mouseReleaseEvent(QMouseEvent*) {
+    dragging_ = false;
+}
+
+void GridView::mouseDoubleClickEvent(QMouseEvent* event) {
+    const auto cell = cellUnder(event->position().toPoint(), horizontalScrollBar()->value(), verticalScrollBar()->value());
+    if (!cell) return;
+    setCurrentCell(*cell);
+    startEditing();
+}
+
+// ---- Keyboard ---------------------------------------------------------------------------------
+
+// Tab moves focus between widgets by default. In the grid it moves the cursor, so the key is handled here
+// before Qt's focus handling sees it.
+bool GridView::event(QEvent* event) {
+    if (event->type() == QEvent::KeyPress) {
+        const int key = static_cast<QKeyEvent*>(event)->key();
+        if (key == Qt::Key_Tab || key == Qt::Key_Backtab) {
+            keyPressEvent(static_cast<QKeyEvent*>(event));
+            return true;
+        }
+    }
+    return QAbstractScrollArea::event(event);
 }
 
 void GridView::keyPressEvent(QKeyEvent* event) {
-    std::uint32_t row = current_.row;
-    int column = current_.column;
+    // While a cell is being edited, the editor takes the keys. A key the editor does not accept comes back
+    // here through Qt's propagation, so it is not sent again.
+    if (editing_) {
+        if (!forwardingKey_) {
+            forwardingKey_ = true;
+            QCoreApplication::sendEvent(editor_, event);
+            forwardingKey_ = false;
+        }
+        return;
+    }
+    const bool extend = event->modifiers() & Qt::ShiftModifier;
     switch (event->key()) {
         case Qt::Key_Left:
-            column = std::max(0, column - 1);
-            break;
+            moveCursor(0, -1, extend);
+            return;
         case Qt::Key_Right:
-            column = std::min<int>(kMaxColumns - 1, column + 1);
-            break;
+            moveCursor(0, 1, extend);
+            return;
         case Qt::Key_Up:
-            row = row > 0 ? row - 1 : 0;
-            break;
+            moveCursor(-1, 0, extend);
+            return;
         case Qt::Key_Down:
         case Qt::Key_Return:
         case Qt::Key_Enter:
-            row = std::min<std::uint32_t>(kMaxRows - 1, row + 1);
+            moveCursor(1, 0, extend);
+            return;
+        case Qt::Key_Tab:
+            moveCursor(0, 1, false);
+            return;
+        case Qt::Key_Backtab:
+            moveCursor(0, -1, false);
+            return;
+        case Qt::Key_F2:
+            startEditing();
+            return;
+        case Qt::Key_Delete:
+        case Qt::Key_Backspace:
+            clearSelection();
+            return;
+        default:
+            break;
+    }
+    // A printable key starts an edit that replaces the cell's content, as in spreadsheets.
+    const QString text = event->text();
+    const bool printable = !text.isEmpty() && text.at(0).isPrint() &&
+                           !(event->modifiers() & (Qt::ControlModifier | Qt::AltModifier | Qt::MetaModifier));
+    if (printable) {
+        startEditing(text);
+        return;
+    }
+    QAbstractScrollArea::keyPressEvent(event);
+}
+
+// ---- Editing ----------------------------------------------------------------------------------
+
+void GridView::startEditing(std::optional<QString> replacement) {
+    if (!book_ || editing_) return;
+    if (!editor_) {
+        editor_ = new QLineEdit(viewport());
+        editor_->setFrame(false);
+        editor_->setObjectName("cellEditor");
+        editor_->installEventFilter(this);
+        connect(editor_, &QLineEdit::textChanged, this, &GridView::editTextChanged);
+    }
+    editCell_ = current_;
+    QString text;
+    if (replacement) {
+        text = *replacement;
+    } else if (const auto cell = book_->cell(sheet_, current_)) {
+        text = QString::fromUtf8(cell.value().input.data(), static_cast<qsizetype>(cell.value().input.size()));
+    }
+    ensureVisible(current_);
+    editing_ = true;
+    editor_->setText(text);
+    editor_->setCursorPosition(text.size());
+    updateEditorGeometry();
+    editor_->show();
+    editor_->setFocus();
+    emit editTextChanged(text);
+}
+
+void GridView::setEditText(const QString& text) {
+    if (!editing_) {
+        startEditing(text);
+    } else {
+        editor_->setText(text);
+        editor_->setCursorPosition(text.size());
+    }
+}
+
+QString GridView::editText() const {
+    return editing_ ? editor_->text() : QString();
+}
+
+bool GridView::commitEdit() {
+    if (!editing_) return true;
+    const std::string input = editor_->text().toUtf8().toStdString();
+    if (auto written = book_->setCell(sheet_, editCell_, input); !written) {
+        reportFailure(tr("Edit cell"), written.error());
+        return false;
+    }
+    finishEditing();
+    return true;
+}
+
+void GridView::cancelEdit() {
+    if (!editing_) return;
+    finishEditing();
+}
+
+void GridView::finishEditing() {
+    editing_ = false;
+    editor_->hide();
+    setFocus();
+    viewport()->update();
+    // Tell the window that the cell now shows its stored input, so the formula bar is refreshed.
+    emit currentCellChanged(current_);
+}
+
+void GridView::updateEditorGeometry() {
+    if (!editor_ || !editing_) return;
+    const GridGeometry::Rect rect = GridGeometry::cellRect(editCell_);
+    editor_->setGeometry(GridGeometry::kHeaderWidth + rect.x - horizontalScrollBar()->value(),
+                         GridGeometry::kHeaderHeight + rect.y - verticalScrollBar()->value(), rect.width, rect.height);
+}
+
+// Keys inside the cell editor. Escape cancels. Enter, Tab and the up and down arrows commit and move the
+// cursor. The keys are consumed here, so they do not reach the grid.
+bool GridView::eventFilter(QObject* watched, QEvent* event) {
+    if (watched != editor_ || event->type() != QEvent::KeyPress) return QAbstractScrollArea::eventFilter(watched, event);
+    const auto* key = static_cast<QKeyEvent*>(event);
+    int rowStep = 0;
+    int columnStep = 0;
+    switch (key->key()) {
+        case Qt::Key_Escape:
+            cancelEdit();
+            return true;
+        case Qt::Key_Return:
+        case Qt::Key_Enter:
+        case Qt::Key_Down:
+            rowStep = 1;
+            break;
+        case Qt::Key_Up:
+            rowStep = -1;
+            break;
+        case Qt::Key_Tab:
+            columnStep = 1;
+            break;
+        case Qt::Key_Backtab:
+            columnStep = -1;
             break;
         default:
-            QAbstractScrollArea::keyPressEvent(event);
-            return;
+            return QAbstractScrollArea::eventFilter(watched, event);
     }
-    setCurrentCell(CellAddress{row, static_cast<std::uint16_t>(column)});
+    if (commitEdit()) moveCursor(rowStep, columnStep, false);
+    return true;
+}
+
+// ---- Clipboard and clearing -------------------------------------------------------------------
+
+void GridView::reportFailure(const QString& action, const EngineError& error) {
+    emit commandFailed(action, error);
+}
+
+void GridView::copySelection() {
+    if (editing_) {
+        editor_->copy();
+        return;
+    }
+    if (!book_) return;
+    auto payload = book_->copy(sheet_, selection());
+    if (!payload) {
+        reportFailure(tr("Copy"), payload.error());
+        return;
+    }
+    copied_ = std::move(payload).value();
+    QGuiApplication::clipboard()->setText(QString::fromUtf8(copied_->text.data(), static_cast<qsizetype>(copied_->text.size())));
+}
+
+void GridView::cutSelection() {
+    if (editing_) {
+        editor_->cut();
+        return;
+    }
+    copySelection();
+    clearSelection();
+}
+
+void GridView::pasteAtCursor() {
+    if (editing_) {
+        editor_->paste();
+        return;
+    }
+    if (!book_) return;
+    const QString text = QGuiApplication::clipboard()->text();
+    // A copy from this application is pasted with its formulas and styles while the system clipboard still
+    // holds it. Other text is read as tab-separated values.
+    const QString copiedText = copied_ ? QString::fromUtf8(copied_->text.data(), static_cast<qsizetype>(copied_->text.size())) : QString();
+    const auto written = (copied_ && text == copiedText)
+                             ? book_->paste(sheet_, current_, *copied_)
+                             : book_->pasteText(sheet_, current_, text.toUtf8().toStdString());
+    if (!written) reportFailure(tr("Paste"), written.error());
+}
+
+void GridView::clearSelection() {
+    if (editing_) {
+        editor_->clear();
+        return;
+    }
+    if (!book_) return;
+    if (auto cleared = book_->clearRange(sheet_, selection()); !cleared) reportFailure(tr("Clear"), cleared.error());
 }
 
 }  // namespace tableur::ui
