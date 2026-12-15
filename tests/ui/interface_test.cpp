@@ -383,6 +383,12 @@ TEST(Sheets, DuplicateMoveHideAndShowFromTheSheetMenu) {
     EXPECT_EQ(window.failures, 0);
 }
 
+TEST(File, DocumentPropertiesAreInTheFileMenu) {
+    QuietWindow window;
+    EXPECT_NE(menuItem(window, "&File", "Document &Properties..."), nullptr);
+    EXPECT_EQ(window.failures, 0);
+}
+
 TEST(File, ExportAndPrintAreInTheFileMenu) {
     QuietWindow window;
     EXPECT_NE(menuItem(window, "&File", "Export &Markdown..."), nullptr);

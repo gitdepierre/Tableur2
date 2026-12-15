@@ -38,7 +38,17 @@ struct PreservedPart {
     std::string bytes;
 };
 
+// Document properties, kept in the file's meta.xml (FR-W04).
+struct DocumentProperties {
+    std::string title;
+    std::string author;
+    std::string description;
+
+    friend bool operator==(const DocumentProperties&, const DocumentProperties&) = default;
+};
+
 struct DocumentRecord {
+    DocumentProperties properties;
     std::vector<CellStyle> styles;  // styles[0] is the default style
     std::vector<SheetRecord> sheets;
     std::map<std::string, PreservedPart> preserved;  // by package path

@@ -161,6 +161,25 @@ TEST(Export, HtmlEscapesCellText) {
     EXPECT_EQ(html.find("<b>&"), std::string::npos);
 }
 
+TEST(DocumentProperties, SetUndoAndSaveRoundTrip) {
+    static std::atomic<int> counter{0};
+    const fs::path folder = fs::temp_directory_path() / ("tableur-props-" + std::to_string(::getpid()) + "-" + std::to_string(counter++));
+    fs::create_directories(folder);
+    Workbook book = Workbook::create().value();
+    EXPECT_TRUE(book.properties().title.empty());
+    ASSERT_TRUE(book.setProperties(Workbook::DocumentProperties{"Budget", "Pierre", "Quarterly <numbers> & notes"}).ok());
+    EXPECT_EQ(book.properties().author, "Pierre");
+    ASSERT_TRUE(book.undo().ok());
+    EXPECT_TRUE(book.properties().title.empty());
+    ASSERT_TRUE(book.redo().ok());
+    ASSERT_TRUE(book.save(folder / "props.ods").ok());
+    Workbook reopened = Workbook::open(folder / "props.ods").value();
+    EXPECT_EQ(reopened.properties().title, "Budget");
+    EXPECT_EQ(reopened.properties().description, "Quarterly <numbers> & notes");
+    std::error_code ec;
+    fs::remove_all(folder, ec);
+}
+
 TEST(Fit, ListsTheFilledRowsAndColumns) {
     Workbook book = Workbook::create().value();
     const SheetId sheet = book.sheets().front().id;

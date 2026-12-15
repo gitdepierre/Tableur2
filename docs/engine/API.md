@@ -203,6 +203,12 @@ after the call; it does not read the engine again to find what changed.
   that document as a string, for printing and PDF.
 - Both are one sheet at a time. Flat ODS is not done.
 
+### Document properties (F12)
+
+- `properties()` and `setProperties(DocumentProperties{title, author, description})`. The properties are undoable and
+  saved in the file's `meta.xml` as `dc:title`, `dc:creator` and `dc:description`. A text longer than 1,000 characters
+  (10,000 for the description) is refused with `OutOfRange`.
+
 ## 5a. Clipboard and editing (F10)
 
 - `CellView::input` is the text that re-enters a cell when it is edited: the formula with its leading `=`, or the
@@ -260,6 +266,7 @@ Adopted:
 |---|---|---|
 | 2026-12-15 | Draft created from ADR-0018. | Owner (ADR-0018 validated) |
 | 2026-12-15 | API review rule (section 9) approved. | Owner |
+| 2026-12-15 | F12 (document properties): `DocumentProperties`, `properties`, `setProperties`. Saved in meta.xml. Additive. | Pending owner review (additive) |
 | 2026-12-15 | F12 (text exports): `exportMarkdown`, `exportHtml`, `sheetAsHtml`, `ExportFormat`. Additive. | Pending owner review (additive) |
 | 2026-12-15 | F12 (Paste Special, replaceAll): `PasteMode`, `pasteSpecial`, `FindOptions`, `replaceAll`, `ClipboardCell.valueInput`. Additive. | Pending owner review (additive) |
 | 2026-12-15 | F12 (sheet order, duplicate, hidden sheets): `moveSheet`, `duplicateSheet`, `setSheetHidden`, `SheetInfo.hidden`. Saved in ODS. Additive. | Pending owner review (additive) |

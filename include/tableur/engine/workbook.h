@@ -141,6 +141,16 @@ public:
     Result<void> renameSheet(SheetId sheet, std::string name);
     // Returns LastSheet when removing the only sheet left.
     Result<void> removeSheet(SheetId sheet);
+    // Document properties, saved in the file (FR-W04). Undoable.
+    struct DocumentProperties {
+        std::string title;
+        std::string author;
+        std::string description;
+
+        friend bool operator==(const DocumentProperties&, const DocumentProperties&) = default;
+    };
+    DocumentProperties properties() const;
+    Result<void> setProperties(DocumentProperties properties);
     // Sheet order, duplication and visibility (FR-W01). Hidden sheets keep their content. At least one sheet must
     // stay visible: hiding the last visible sheet is refused with LastSheet. Undoable.
     Result<void> moveSheet(SheetId sheet, std::size_t index);

@@ -323,15 +323,38 @@ std::string stylesXml() {
     return serialize(xml);
 }
 
-std::string metaXml() {
+// Dublin Core elements carry the title, author and description.
+constexpr const char* kDc = "http://purl.org/dc/elements/1.1/";
+
+std::string metaXml(const DocumentProperties& properties) {
     pugi::xml_document xml;
     pugi::xml_node root = xml.append_child("office:document-meta");
     root.append_attribute("xmlns:office") = kOffice;
     root.append_attribute("xmlns:meta") = kMeta;
+    root.append_attribute("xmlns:dc") = kDc;
     root.append_attribute("office:version") = kOdfVersion;
-    root.append_child("office:meta").append_child("meta:generator").append_child(pugi::node_pcdata)
-        .set_value("Tableur");
+    pugi::xml_node meta = root.append_child("office:meta");
+    meta.append_child("meta:generator").append_child(pugi::node_pcdata).set_value("Tableur");
+    const auto element = [&](const char* name, const std::string& value) {
+        if (value.empty()) return;
+        meta.append_child(name).append_child(pugi::node_pcdata).set_value(value.c_str());
+    };
+    element("dc:title", properties.title);
+    element("dc:description", properties.description);
+    element("dc:creator", properties.author);
     return serialize(xml);
+}
+
+// The properties in a meta.xml; a damaged or missing meta part gives empty properties.
+DocumentProperties readMetaXml(const std::string& data) {
+    DocumentProperties properties;
+    pugi::xml_document xml;
+    if (!xml.load_buffer(data.data(), data.size())) return properties;
+    const pugi::xml_node meta = xml.child("office:document-meta").child("office:meta");
+    properties.title = meta.child_value("dc:title");
+    properties.description = meta.child_value("dc:description");
+    properties.author = meta.child_value("dc:creator");
+    return properties;
 }
 
 std::string manifestXml(const std::vector<std::pair<std::string, std::string>>& files) {
@@ -358,7 +381,7 @@ Result<void> writeOds(const std::filesystem::path& file, const DocumentRecord& d
     entries.push_back(ZipEntry{"mimetype", kMimeType, true});
     entries.push_back(ZipEntry{"content.xml", contentXml(document), false});
     entries.push_back(ZipEntry{"styles.xml", stylesXml(), false});
-    entries.push_back(ZipEntry{"meta.xml", metaXml(), false});
+    entries.push_back(ZipEntry{"meta.xml", metaXml(document.properties), false});
 
     std::vector<std::pair<std::string, std::string>> manifestFiles = {
         {"content.xml", "text/xml"}, {"styles.xml", "text/xml"}, {"meta.xml", "text/xml"}};
@@ -692,6 +715,7 @@ Result<DocumentRecord> readOds(const std::filesystem::path& file) {
     if (!mimetype || mimetype->data != kMimeType) return corrupt("the file is not an OpenDocument spreadsheet");
     const ZipEntry* contentEntry = find("content.xml");
     if (!contentEntry) return corrupt("the file has no content");
+    const ZipEntry* metaEntry = find("meta.xml");
 
     pugi::xml_document content;
     if (!content.load_buffer(contentEntry->data.data(), contentEntry->data.size())) {
@@ -704,6 +728,7 @@ Result<DocumentRecord> readOds(const std::filesystem::path& file) {
     }
 
     DocumentRecord document;
+    if (metaEntry) document.properties = readMetaXml(metaEntry->data);
     document.styles.push_back(CellStyle{});
     StyleTable styles(root.child("office:automatic-styles"), document.styles);
 

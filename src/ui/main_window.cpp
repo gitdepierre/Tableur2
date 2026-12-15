@@ -4,6 +4,7 @@
 #include <QColor>
 #include <QColorDialog>
 #include <QCheckBox>
+#include <QPlainTextEdit>
 #include <QDialog>
 #include <QPageSetupDialog>
 #include <QPrintDialog>
@@ -143,6 +144,7 @@ MainWindow::MainWindow(QWidget* parent)
     addCommand(file, tr("Export &PDF..."), QKeySequence(), [this] { exportPdf(); });
     file->addSeparator();
     addCommand(file, tr("Page Set&up..."), QKeySequence(), [this] { pageSetup(); });
+    addCommand(file, tr("Document &Properties..."), QKeySequence(), [this] { documentProperties(); });
     addCommand(file, tr("&Print..."), QKeySequence::Print, [this] { printSheet(); });
     file->addSeparator();
     QAction* saveAction = addCommand(file, tr("&Save"), QKeySequence::Save, [this] { saveDocument(); });
@@ -738,6 +740,37 @@ void MainWindow::printSheet() {
     QPrintDialog dialog(&printer_, this);
     if (dialog.exec() != QDialog::Accepted) return;
     document->print(&printer_);
+}
+
+// Title, author and description, saved with the document (FR-W04). They are undoable like any change.
+void MainWindow::documentProperties() {
+    Workbook* book = session_->workbook();
+    if (!book) return;
+    if (grid_->isEditing() && !grid_->commitEdit()) return;
+    QDialog dialog(this);
+    dialog.setWindowTitle(tr("Document Properties"));
+    auto* form = new QFormLayout(&dialog);
+    const Workbook::DocumentProperties current = book->properties();
+    auto* title = new QLineEdit(QString::fromStdString(current.title));
+    title->setObjectName("propertyTitle");
+    auto* author = new QLineEdit(QString::fromStdString(current.author));
+    author->setObjectName("propertyAuthor");
+    auto* description = new QPlainTextEdit(QString::fromStdString(current.description));
+    description->setObjectName("propertyDescription");
+    form->addRow(tr("Title:"), title);
+    form->addRow(tr("Author:"), author);
+    form->addRow(tr("Description:"), description);
+    auto* buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
+    form->addRow(buttons);
+    connect(buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
+    connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+    if (dialog.exec() != QDialog::Accepted) return;
+    if (auto set = book->setProperties(Workbook::DocumentProperties{title->text().toUtf8().toStdString(),
+                                                                    author->text().toUtf8().toStdString(),
+                                                                    description->toPlainText().toUtf8().toStdString()});
+        !set) {
+        reportError(tr("Document properties"), set.error());
+    }
 }
 
 void MainWindow::pageSetup() {

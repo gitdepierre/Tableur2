@@ -193,10 +193,12 @@ struct Workbook::Impl : formula::Resolver {
         std::vector<SheetEntry> sheets;
         std::uint32_t nextSheetId = 1;
         bool structural = false;  // the command that made this state changed rows or columns
+        io::DocumentProperties documentProperties;
     };
 
     std::vector<SheetEntry> sheets;
     std::uint32_t nextSheetId = 1;
+    io::DocumentProperties documentProperties;
     std::map<std::string, io::PreservedPart> preserved;  // package parts kept for the next save
     StylePool styles;
     std::uint64_t revision = 0;       // counts delivered commands
@@ -302,7 +304,7 @@ struct Workbook::Impl : formula::Resolver {
     }
 
     void record(bool structural) {
-        undoStack.push_back(Snapshot{sheets, nextSheetId, structural});
+        undoStack.push_back(Snapshot{sheets, nextSheetId, structural, documentProperties});
         if (undoStack.size() > kMaxUndoDepth) undoStack.erase(undoStack.begin());
         redoStack.clear();
     }
@@ -496,9 +498,10 @@ struct Workbook::Impl : formula::Resolver {
     // Puts a saved state back. The state that is replaced goes to `opposite` (the other history stack).
     void restore(Snapshot target, std::vector<Snapshot>& opposite) {
         std::vector<SheetEntry> before = sheets;
-        opposite.push_back(Snapshot{sheets, nextSheetId, target.structural});
+        opposite.push_back(Snapshot{sheets, nextSheetId, target.structural, documentProperties});
         sheets = std::move(target.sheets);
         nextSheetId = target.nextSheetId;
+        documentProperties = target.documentProperties;
         markAllFormulasDirty();
         recalculate();
         diffInto(before);
@@ -509,6 +512,7 @@ struct Workbook::Impl : formula::Resolver {
     Result<void> writeTo(const std::filesystem::path& file) const {
         io::DocumentRecord document;
         document.preserved = preserved;
+        document.properties = documentProperties;
         document.styles = styles.all();
         for (const SheetEntry& entry : sheets) {
             io::SheetRecord record;
@@ -575,6 +579,7 @@ Result<Workbook> Workbook::open(const std::filesystem::path& file) {
         }
         impl->sheets.push_back(std::move(entry));
     }
+    impl->documentProperties = document.properties;
     impl->recalculate();
     impl->changes = ChangeSet{};  // opening is not a change
     return Workbook(std::move(impl));
@@ -677,6 +682,22 @@ Result<void> Workbook::setSheetHidden(SheetId sheet, bool hidden) {
     impl_->record(false);
     entry->hidden = hidden;
     impl_->changes.sheetsChanged.push_back(sheet);
+    impl_->deliver();
+    return {};
+}
+
+Workbook::DocumentProperties Workbook::properties() const {
+    return DocumentProperties{impl_->documentProperties.title, impl_->documentProperties.author,
+                              impl_->documentProperties.description};
+}
+
+Result<void> Workbook::setProperties(DocumentProperties properties) {
+    if (properties.title.size() > 1000 || properties.author.size() > 1000 || properties.description.size() > 10000) {
+        return error(EngineError::Code::OutOfRange, "a document property is too long");
+    }
+    impl_->record(false);
+    impl_->documentProperties = io::DocumentProperties{std::move(properties.title), std::move(properties.author),
+                                                       std::move(properties.description)};
     impl_->deliver();
     return {};
 }
