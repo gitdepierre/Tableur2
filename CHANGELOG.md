@@ -11,9 +11,10 @@ All notable changes to this project are documented here. The format follows
 - Engine: cell styles and number formats, stored once per style; partial style updates by range (F8).
 - Engine: copy, paste (formulas shift their relative references), paste text and range clearing (F10).
 - UI: Qt window with a painted grid, sheet tabs, formula bar, name box and status line (F9).
-- UI: selection, in-cell editing, Edit commands (Cut, Copy, Paste, Clear), Format commands, CSV import and
+- UI: toolbar with the most used commands, View, Window and Sheet menus (add, rename, delete sheets), Select All,
+  selection, in-cell editing, Edit commands (Cut, Copy, Paste, Clear), Format commands, CSV import and
   export, recovery copies every minute with a recovery prompt at start (F10, F11).
-- Tests: 178 core and UI tests, including the PRD section 9 flows and a contract suite that the engine and the
+- Tests: 191 core and UI tests, including the PRD section 9 flows and a contract suite that the engine and the
   fake engine both pass.
 
 ### Known limits
@@ -21,7 +22,7 @@ All notable changes to this project are documented here. The format follows
 - Dates are shown as serial numbers; date formats are not implemented.
 - Formatting and clearing an area are limited to 1,000,000 cells; whole-column formatting is not supported.
 - Unknown XML inside content.xml is not kept on save; unknown zip parts are.
-- Print, toolbar icons and column or row resizing are not implemented.
+- Many P1 interface requirements are still open, listed in the roadmap (F12): one window per document, fonts and underline, borders, column resizing, row and column insert in the UI, find, zoom, export and print.
 
 ### Changed
 - Fresh start: the first version's engine, UI, tests and scripts were removed. The build configuration
