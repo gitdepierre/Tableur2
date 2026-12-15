@@ -42,6 +42,17 @@ struct ChangeSet {
     bool structureChanged = false;       // rows or columns inserted or deleted
 };
 
+// Text encodings for CSV and TSV files (FR-F04). Automatic reads UTF-8 when the file is valid UTF-8,
+// and Windows-1252 otherwise. Files are always written as UTF-8 when Automatic is chosen.
+enum class TextEncoding { Automatic, Utf8, Windows1252 };
+
+struct CsvOptions {
+    char separator = ',';        // use '\t' for TSV (FR-F05)
+    char textDelimiter = '"';
+    char decimalMark = '.';      // ',' for locales that write 1,5
+    TextEncoding encoding = TextEncoding::Automatic;
+};
+
 struct ListenerId {
     std::uint32_t value = 0;
 
@@ -88,6 +99,12 @@ public:
     Result<void> deleteRows(SheetId sheet, std::uint32_t at, std::uint32_t count);
     Result<void> insertColumns(SheetId sheet, std::uint16_t at, std::uint16_t count);
     Result<void> deleteColumns(SheetId sheet, std::uint16_t at, std::uint16_t count);
+
+    // CSV and TSV (FR-F04, FR-F05). Import creates a sheet named after the file. Fields are text
+    // unless they read as numbers or TRUE/FALSE; a field that starts with "=" stays text.
+    // Export writes the displayed text of each cell.
+    Result<SheetId> importCsv(const std::filesystem::path& file, const CsvOptions& options = {});
+    Result<void> exportCsv(SheetId sheet, const std::filesystem::path& file, const CsvOptions& options = {}) const;
 
     // Saving and recovery (FR-F03, FR-F11). Save writes atomically. A recovery copy is written
     // to the given file and does not change the saved state.

@@ -4,7 +4,10 @@
 #include <cctype>
 #include <cstdint>
 #include <filesystem>
+#include <fstream>
+#include <iterator>
 #include <map>
+#include <sstream>
 #include <optional>
 #include <string_view>
 #include <utility>
@@ -13,6 +16,8 @@
 #include "display.h"
 #include "formula/evaluator.h"
 #include "formula/parser.h"
+#include "io/atomic_file.h"
+#include "io/csv.h"
 #include "io/document_model.h"
 #include "io/ods.h"
 #include "sheet.h"
@@ -587,6 +592,119 @@ bool Workbook::canUndo() const {
 
 bool Workbook::canRedo() const {
     return !impl_->redoStack.empty();
+}
+
+// ---- CSV and TSV ---------------------------------------------------------------------------
+
+namespace {
+
+// Sheet name from a file name: forbidden characters become "_", and an empty name becomes "Sheet".
+std::string sheetNameFromFile(const std::filesystem::path& file) {
+    std::string name = file.stem().string();
+    for (char& c : name) {
+        if (std::string_view("[]*?:/\\.'").find(c) != std::string_view::npos) c = '_';
+    }
+    name.erase(0, name.find_first_not_of(' '));
+    name.erase(name.find_last_not_of(' ') + 1);
+    return name.empty() ? "Sheet" : name;
+}
+
+Result<std::string> readBytes(const std::filesystem::path& file) {
+    std::ifstream in(file, std::ios::binary);
+    if (!in) return EngineError{EngineError::Code::IoFailed, "cannot open the file"};
+    std::ostringstream buffer;
+    buffer << in.rdbuf();
+    if (in.bad()) return EngineError{EngineError::Code::IoFailed, "cannot read the file"};
+    return buffer.str();
+}
+
+}  // namespace
+
+Result<SheetId> Workbook::importCsv(const std::filesystem::path& file, const CsvOptions& options) {
+    auto bytes = readBytes(file);
+    if (!bytes) return bytes.error();
+    const std::string text = io::decodeText(bytes.value(), options.encoding);
+    auto parsed = io::parseCsv(text, options);
+    if (!parsed) return parsed.error();
+    const std::vector<io::CsvRecord>& records = parsed.value();
+
+    // Pick a unique name: "Data", then "Data 2", and so on.
+    const std::string base = sheetNameFromFile(file);
+    std::string name = base;
+    for (unsigned n = 2; !impl_->checkName(name, SheetId{0}); ++n) {
+        name = base + " " + std::to_string(n);
+    }
+
+    // Build the cells first, so that a bad file changes nothing.
+    Sheet cells;
+    CellAddress corner{0, 0};
+    for (std::size_t r = 0; r < records.size(); ++r) {
+        if (r >= kMaxRows) return EngineError{EngineError::Code::OutOfRange, "the file has more rows than a sheet"};
+        for (std::size_t c = 0; c < records[r].size(); ++c) {
+            if (c >= kMaxColumns) return EngineError{EngineError::Code::OutOfRange, "the file has more columns than a sheet"};
+            const std::string& field = records[r][c];
+            const CellAddress at{static_cast<std::uint32_t>(r), static_cast<std::uint16_t>(c)};
+            StoredCell cell;
+            cell.input = field;
+            if (!field.empty() && field.front() == '=') {
+                cell.value = CellValue::text(field);  // imported formulas stay text
+            } else {
+                std::string candidate = field;
+                // With a decimal comma, "1,5" is a number, but only when there is no decimal point.
+                if (options.decimalMark == ',' && field.find(',') != std::string::npos &&
+                    field.find('.') == std::string::npos) {
+                    std::replace(candidate.begin(), candidate.end(), ',', '.');
+                }
+                if (const auto number = parseNumber(candidate)) {
+                    cell.value = CellValue::number(*number);
+                } else {
+                    auto value = parseCellInput(field);
+                    if (!value) return value.error();
+                    cell.value = std::move(value).value();
+                }
+            }
+            if (cell.value.kind() == CellKind::Empty) continue;
+            cells.set(at, std::move(cell));
+            corner = CellAddress{std::max(corner.row, at.row), std::max(corner.column, at.column)};
+        }
+    }
+
+    impl_->record(false);
+    const SheetId id{impl_->nextSheetId++};
+    impl_->sheets.push_back(Impl::SheetEntry{id, name, std::move(cells)});
+    impl_->changes.sheetsChanged.push_back(id);
+    impl_->noteArea(id, RangeAddress{CellAddress{0, 0}, corner});
+    impl_->markAllFormulasDirty();
+    impl_->recalculate();
+    impl_->deliver();
+    return id;
+}
+
+Result<void> Workbook::exportCsv(SheetId sheet, const std::filesystem::path& file, const CsvOptions& options) const {
+    const Impl::SheetEntry* entry = impl_->findSheet(sheet);
+    if (!entry) return EngineError{EngineError::Code::NoSuchSheet, "no sheet with this id"};
+
+    // Rows and columns up to the last non-empty cell.
+    std::vector<io::CsvRecord> records;
+    entry->cells.forEach([&](CellAddress at, const StoredCell& cell) {
+        if (records.size() <= at.row) records.resize(at.row + 1);
+        io::CsvRecord& record = records[at.row];
+        if (record.size() <= at.column) record.resize(at.column + 1);
+        std::string text = displayText(cell.value);
+        if (cell.value.kind() == CellKind::Number && options.decimalMark == ',') {
+            std::replace(text.begin(), text.end(), '.', ',');
+        }
+        record[at.column] = std::move(text);
+    });
+
+    const std::string content = io::encodeText(io::formatCsv(records, options), options.encoding);
+    return io::replaceFileAtomically(file, [&](const std::filesystem::path& temporary) -> Result<void> {
+        std::ofstream out(temporary, std::ios::binary | std::ios::trunc);
+        out.write(content.data(), static_cast<std::streamsize>(content.size()));
+        out.close();
+        if (!out) return EngineError{EngineError::Code::IoFailed, "cannot write the file"};
+        return {};
+    });
 }
 
 // ---- Saving ---------------------------------------------------------------------------------

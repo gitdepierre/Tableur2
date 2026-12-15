@@ -10,6 +10,8 @@ add_library(tableur_core STATIC
     formula/functions.cpp
     formula/parser.cpp
     formula/printer.cpp
+    io/atomic_file.cpp
+    io/csv.cpp
     io/ods.cpp
     io/zip_package.cpp
     value.cpp
