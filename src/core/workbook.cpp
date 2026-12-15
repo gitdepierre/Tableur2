@@ -174,6 +174,8 @@ struct Workbook::Impl : formula::Resolver {
         SheetId id;
         std::string name;
         Sheet cells;
+        std::map<std::uint16_t, std::uint32_t> columnWidths;  // only sizes other than the default
+        std::map<std::uint32_t, std::uint32_t> rowHeights;
     };
 
     struct Location {
@@ -397,6 +399,9 @@ struct Workbook::Impl : formula::Resolver {
             if (!old || old->name != now.name) {
                 changes.sheetsChanged.push_back(now.id);
             }
+            if (old && (old->columnWidths != now.columnWidths || old->rowHeights != now.rowHeights)) {
+                noteArea(now.id, RangeAddress{CellAddress{0, 0}, CellAddress{kMaxRows - 1, kMaxColumns - 1}});
+            }
             const auto same = [](const StoredCell* a, const StoredCell* b) {
                 if (!a || !b) return a == b;
                 return a->input == b->input && a->value == b->value && a->formula == b->formula;
@@ -502,6 +507,8 @@ struct Workbook::Impl : formula::Resolver {
         for (const SheetEntry& entry : sheets) {
             io::SheetRecord record;
             record.name = entry.name;
+            record.columnWidths = entry.columnWidths;
+            record.rowHeights = entry.rowHeights;
             entry.cells.forEach([&](CellAddress at, const StoredCell& cell) {
                 record.cells.push_back(io::CellRecord{at, cell.value, cell.formula, cell.style.value});
             });
@@ -541,7 +548,7 @@ Result<Workbook> Workbook::open(const std::filesystem::path& file) {
         if (auto ok = impl->checkName(sheet.name, SheetId{0}); !ok) {
             return EngineError{EngineError::Code::CorruptFile, "a sheet name in the file is not valid"};
         }
-        Impl::SheetEntry entry{SheetId{impl->nextSheetId++}, sheet.name, Sheet{}};
+        Impl::SheetEntry entry{SheetId{impl->nextSheetId++}, sheet.name, Sheet{}, sheet.columnWidths, sheet.rowHeights};
         for (io::CellRecord& record : sheet.cells) {
             StoredCell cell;
             if (record.formula) {
@@ -969,6 +976,58 @@ Result<std::optional<CellAddress>> Workbook::find(SheetId sheet, std::string_vie
         if (asciiLower(view.value().text).find(needle) != std::string::npos) return std::optional<CellAddress>{at};
     }
     return std::optional<CellAddress>{};
+}
+
+Result<void> Workbook::setColumnWidth(SheetId sheet, std::uint16_t column, std::uint32_t width) {
+    if (!impl_->findSheet(sheet)) return error(EngineError::Code::NoSuchSheet, "no sheet with this id");
+    if (column >= kMaxColumns) return error(EngineError::Code::OutOfRange, "column is outside the sheet limits");
+    if (width != 0 && (width < kMinColumnWidth || width > kMaxColumnWidth)) {
+        return error(EngineError::Code::OutOfRange, "column width is outside the allowed range");
+    }
+    impl_->record(false);
+    auto& widths = impl_->findSheet(sheet)->columnWidths;
+    if (width == 0 || width == kDefaultColumnWidth) {
+        widths.erase(column);
+    } else {
+        widths[column] = width;
+    }
+    impl_->noteArea(sheet, RangeAddress{CellAddress{0, column}, CellAddress{kMaxRows - 1, column}});
+    impl_->deliver();
+    return {};
+}
+
+Result<void> Workbook::setRowHeight(SheetId sheet, std::uint32_t row, std::uint32_t height) {
+    if (!impl_->findSheet(sheet)) return error(EngineError::Code::NoSuchSheet, "no sheet with this id");
+    if (row >= kMaxRows) return error(EngineError::Code::OutOfRange, "row is outside the sheet limits");
+    if (height != 0 && (height < kMinRowHeight || height > kMaxRowHeight)) {
+        return error(EngineError::Code::OutOfRange, "row height is outside the allowed range");
+    }
+    impl_->record(false);
+    auto& heights = impl_->findSheet(sheet)->rowHeights;
+    if (height == 0 || height == kDefaultRowHeight) {
+        heights.erase(row);
+    } else {
+        heights[row] = height;
+    }
+    impl_->noteArea(sheet, RangeAddress{CellAddress{row, 0}, CellAddress{row, kMaxColumns - 1}});
+    impl_->deliver();
+    return {};
+}
+
+Result<std::vector<AxisSize>> Workbook::columnWidths(SheetId sheet) const {
+    const Impl::SheetEntry* entry = impl_->findSheet(sheet);
+    if (!entry) return error(EngineError::Code::NoSuchSheet, "no sheet with this id");
+    std::vector<AxisSize> sizes;
+    for (const auto& [column, width] : entry->columnWidths) sizes.push_back(AxisSize{column, width});
+    return sizes;
+}
+
+Result<std::vector<AxisSize>> Workbook::rowHeights(SheetId sheet) const {
+    const Impl::SheetEntry* entry = impl_->findSheet(sheet);
+    if (!entry) return error(EngineError::Code::NoSuchSheet, "no sheet with this id");
+    std::vector<AxisSize> sizes;
+    for (const auto& [row, height] : entry->rowHeights) sizes.push_back(AxisSize{row, height});
+    return sizes;
 }
 
 Result<CellView> Workbook::cell(SheetId sheet, CellAddress at) const {

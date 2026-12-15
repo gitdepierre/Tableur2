@@ -24,6 +24,8 @@ struct CellRecord {
 struct SheetRecord {
     std::string name;
     std::vector<CellRecord> cells;  // row-major
+    std::map<std::uint16_t, std::uint32_t> columnWidths;  // pixels; only sizes other than the default
+    std::map<std::uint32_t, std::uint32_t> rowHeights;
 };
 
 // A zip entry Tableur does not understand. It is kept byte for byte and written back on save (ADR-0011).

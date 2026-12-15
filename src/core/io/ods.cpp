@@ -3,6 +3,7 @@
 #include <pugixml.hpp>
 
 #include <algorithm>
+#include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <iterator>
@@ -104,18 +105,41 @@ void writeCell(pugi::xml_node row, const CellRecord& record) {
     cell.append_child("text:p").append_child(pugi::node_pcdata).set_value(displayText(record.value).c_str());
 }
 
-// Writes rows and cells, compressing runs of empty rows and columns with the repeat attributes.
-void writeSheetContent(pugi::xml_node table, const std::vector<CellRecord>& cells) {
+// Writes the column widths, then the rows with their cells and heights. Runs of default columns and empty rows
+// are compressed with the repeat attributes.
+void writeSheetColumns(pugi::xml_node table, const SheetRecord& sheet) {
+    std::uint32_t nextColumn = 0;
+    for (const auto& [column, width] : sheet.columnWidths) {
+        if (column > nextColumn) {
+            table.append_child("table:table-column").append_attribute("table:number-columns-repeated") =
+                std::to_string(column - nextColumn).c_str();
+        }
+        table.append_child("table:table-column").append_attribute("table:style-name") =
+            ("cw" + std::to_string(width)).c_str();
+        nextColumn = column + 1;
+    }
+}
+
+void writeSheetContent(pugi::xml_node table, const SheetRecord& sheet) {
+    const std::vector<CellRecord>& cells = sheet.cells;
+    auto height = sheet.rowHeights.begin();
     std::uint32_t nextRow = 0;
     std::size_t i = 0;
-    while (i < cells.size()) {
-        const std::uint32_t row = cells[i].at.row;
+    while (i < cells.size() || height != sheet.rowHeights.end()) {
+        std::uint32_t row = UINT32_MAX;
+        if (i < cells.size()) row = cells[i].at.row;
+        if (height != sheet.rowHeights.end() && height->first < row) row = height->first;
+
         if (row > nextRow) {
             pugi::xml_node gap = table.append_child("table:table-row");
             gap.append_attribute("table:number-rows-repeated") = std::to_string(row - nextRow).c_str();
             gap.append_child("table:table-cell");
         }
         pugi::xml_node rowNode = table.append_child("table:table-row");
+        if (height != sheet.rowHeights.end() && height->first == row) {
+            rowNode.append_attribute("table:style-name") = ("rh" + std::to_string(height->second)).c_str();
+            ++height;
+        }
         std::uint32_t nextColumn = 0;
         while (i < cells.size() && cells[i].at.row == row) {
             const std::uint32_t column = cells[i].at.column;
@@ -124,9 +148,11 @@ void writeSheetContent(pugi::xml_node table, const std::vector<CellRecord>& cell
             nextColumn = column + 1;
             ++i;
         }
+        if (rowNode.first_child() == nullptr) rowNode.append_child("table:table-cell");
         nextRow = row + 1;
     }
 }
+
 
 // Number formats are data styles. Fixed decimals use number:number, percentages add a percent sign.
 void writeDataStyle(pugi::xml_node automatic, const NumberFormat& format, std::uint32_t index) {
@@ -150,12 +176,60 @@ void writeDataStyle(pugi::xml_node automatic, const NumberFormat& format, std::u
 }
 
 // One automatic style per used style index, with its properties and number format.
+// Sizes are stored in pixels at 96 per inch. ODF writes lengths with a unit, so they are converted.
+std::string inchesText(std::uint32_t pixels) {
+    char buffer[32];
+    std::snprintf(buffer, sizeof buffer, "%.4fin", static_cast<double>(pixels) / 96.0);
+    return buffer;
+}
+
+std::optional<std::uint32_t> pixelsFromLength(const std::string& text) {
+    char* end = nullptr;
+    const double value = std::strtod(text.c_str(), &end);
+    if (end == text.c_str() || value < 0) return std::nullopt;
+    const std::string unit(end);
+    double pixels = 0;
+    if (unit == "in") {
+        pixels = value * 96.0;
+    } else if (unit == "cm") {
+        pixels = value / 2.54 * 96.0;
+    } else if (unit == "mm") {
+        pixels = value / 25.4 * 96.0;
+    } else if (unit == "pt") {
+        pixels = value / 72.0 * 96.0;
+    } else {
+        return std::nullopt;
+    }
+    return static_cast<std::uint32_t>(std::lround(pixels));
+}
+
 void writeAutomaticStyles(pugi::xml_node automatic, const DocumentRecord& document) {
     std::set<std::uint32_t> used;
     for (const SheetRecord& sheet : document.sheets) {
         for (const CellRecord& cell : sheet.cells) {
             if (cell.styleIndex != 0 && cell.styleIndex < document.styles.size()) used.insert(cell.styleIndex);
         }
+    }
+
+    std::set<std::uint32_t> widths;
+    std::set<std::uint32_t> heights;
+    for (const SheetRecord& sheet : document.sheets) {
+        for (const auto& [column, width] : sheet.columnWidths) widths.insert(width);
+        for (const auto& [row, height] : sheet.rowHeights) heights.insert(height);
+    }
+    for (std::uint32_t width : widths) {
+        pugi::xml_node node = automatic.append_child("style:style");
+        node.append_attribute("style:name") = ("cw" + std::to_string(width)).c_str();
+        node.append_attribute("style:family") = "table-column";
+        node.append_child("style:table-column-properties").append_attribute("style:column-width") = inchesText(width).c_str();
+    }
+    for (std::uint32_t height : heights) {
+        pugi::xml_node node = automatic.append_child("style:style");
+        node.append_attribute("style:name") = ("rh" + std::to_string(height)).c_str();
+        node.append_attribute("style:family") = "table-row";
+        pugi::xml_node properties = node.append_child("style:table-row-properties");
+        properties.append_attribute("style:row-height") = inchesText(height).c_str();
+        properties.append_attribute("style:use-optimal-row-height") = "false";
     }
 
     for (std::uint32_t index : used) {
@@ -210,7 +284,8 @@ std::string contentXml(const DocumentRecord& document) {
     for (const SheetRecord& sheet : document.sheets) {
         pugi::xml_node table = spreadsheet.append_child("table:table");
         table.append_attribute("table:name") = sheet.name.c_str();
-        writeSheetContent(table, sheet.cells);
+        writeSheetColumns(table, sheet);
+        writeSheetContent(table, sheet);
     }
     return serialize(xml);
 }
@@ -370,9 +445,30 @@ public:
             }
         }
         for (pugi::xml_node node : automatic.children("style:style")) {
-            if (std::string(node.attribute("style:family").value()) != "table-cell") continue;
-            cellStyles_[node.attribute("style:name").value()] = readCellStyle(node);
+            const std::string family = node.attribute("style:family").value();
+            const std::string styleName = node.attribute("style:name").value();
+            if (family == "table-cell") {
+                cellStyles_[styleName] = readCellStyle(node);
+            } else if (family == "table-column") {
+                if (const auto width = pixelsFromLength(node.child("style:table-column-properties").attribute("style:column-width").value())) {
+                    columnWidths_[styleName] = *width;
+                }
+            } else if (family == "table-row") {
+                if (const auto height = pixelsFromLength(node.child("style:table-row-properties").attribute("style:row-height").value())) {
+                    rowHeights_[styleName] = *height;
+                }
+            }
         }
+    }
+
+    std::optional<std::uint32_t> columnWidth(const char* name) const {
+        const auto found = columnWidths_.find(name);
+        return found == columnWidths_.end() ? std::nullopt : std::optional<std::uint32_t>(found->second);
+    }
+
+    std::optional<std::uint32_t> rowHeight(const char* name) const {
+        const auto found = rowHeights_.find(name);
+        return found == rowHeights_.end() ? std::nullopt : std::optional<std::uint32_t>(found->second);
     }
 
     // Index of the named style in the document's style list; 0 for the default or an unknown name.
@@ -433,6 +529,8 @@ private:
     std::vector<CellStyle>& styles_;
     std::map<std::string, NumberFormat> dataStyles_;
     std::map<std::string, CellStyle> cellStyles_;
+    std::map<std::string, std::uint32_t> columnWidths_;
+    std::map<std::string, std::uint32_t> rowHeights_;
 };
 
 // Reads one cell. Formula cells keep only the formula; their value is recalculated on open.
@@ -476,6 +574,9 @@ Result<void> readRows(pugi::xml_node parent, SheetRecord& sheet, std::uint32_t& 
     const auto readRow = [&](pugi::xml_node rowNode) -> Result<void> {
         const std::string repeatText = rowNode.attribute("table:number-rows-repeated").value();
         const std::uint32_t repeat = repeatText.empty() ? 1 : static_cast<std::uint32_t>(std::strtoul(repeatText.c_str(), nullptr, 10));
+        if (const auto height = styles.rowHeight(rowNode.attribute("table:style-name").value())) {
+            for (std::uint32_t r = 0; r < repeat && row + r < kMaxRows; ++r) sheet.rowHeights[row + r] = *height;
+        }
         std::vector<CellRecord> rowCells;
         std::uint32_t column = 0;
         for (pugi::xml_node cell : rowNode.children()) {
@@ -520,6 +621,25 @@ Result<void> readRows(pugi::xml_node parent, SheetRecord& sheet, std::uint32_t& 
     return {};
 }
 
+// Column widths. Column groups may nest, so they are read recursively.
+void readColumns(pugi::xml_node parent, SheetRecord& sheet, std::uint32_t& column, const StyleTable& styles) {
+    for (pugi::xml_node node : parent.children()) {
+        const std::string name = node.name();
+        if (name == "table:table-column") {
+            const std::string repeatText = node.attribute("table:number-columns-repeated").value();
+            const std::uint32_t repeat = repeatText.empty() ? 1 : static_cast<std::uint32_t>(std::strtoul(repeatText.c_str(), nullptr, 10));
+            if (const auto width = styles.columnWidth(node.attribute("table:style-name").value())) {
+                for (std::uint32_t c = 0; c < repeat && column + c < kMaxColumns; ++c) {
+                    sheet.columnWidths[static_cast<std::uint16_t>(column + c)] = *width;
+                }
+            }
+            column += repeat;
+        } else if (name == "table:table-column-group" || name == "table:table-header-columns") {
+            readColumns(node, sheet, column, styles);
+        }
+    }
+}
+
 }  // namespace
 
 Result<DocumentRecord> readOds(const std::filesystem::path& file) {
@@ -556,6 +676,8 @@ Result<DocumentRecord> readOds(const std::filesystem::path& file) {
     for (pugi::xml_node table : root.child("office:body").child("office:spreadsheet").children("table:table")) {
         SheetRecord sheet;
         sheet.name = table.attribute("table:name").value();
+        std::uint32_t column = 0;
+        readColumns(table, sheet, column, styles);
         std::uint32_t row = 0;
         if (auto ok = readRows(table, sheet, row, styles); !ok) return ok.error();
         std::sort(sheet.cells.begin(), sheet.cells.end(), [](const CellRecord& a, const CellRecord& b) {

@@ -17,6 +17,21 @@
 namespace tableur {
 
 // Identifies a sheet. Ids are never reused within a workbook, so a removed sheet's id stays invalid.
+// Column widths and row heights are in pixels at 100% zoom (FR-S11). A size equal to the default is not stored.
+inline constexpr std::uint32_t kDefaultColumnWidth = 96;
+inline constexpr std::uint32_t kDefaultRowHeight = 24;
+inline constexpr std::uint32_t kMinColumnWidth = 8;
+inline constexpr std::uint32_t kMaxColumnWidth = 2000;
+inline constexpr std::uint32_t kMinRowHeight = 8;
+inline constexpr std::uint32_t kMaxRowHeight = 1000;
+
+// A column or row that has a size other than the default.
+struct AxisSize {
+    std::uint32_t index = 0;
+    std::uint32_t size = 0;
+    friend bool operator==(const AxisSize&, const AxisSize&) = default;
+};
+
 struct SheetId {
     std::uint32_t value = 0;
 
@@ -99,6 +114,12 @@ public:
     // Sheets (FR-W01). Names are non-empty, unique ignoring case, and may not contain
     // any of: [ ] * ? : / \ . '. Returns InvalidName or NameInUse otherwise.
     Result<SheetId> addSheet(std::string name);
+    // Column widths and row heights. Zero restores the default. Undoable.
+    Result<void> setColumnWidth(SheetId sheet, std::uint16_t column, std::uint32_t width);
+    Result<void> setRowHeight(SheetId sheet, std::uint32_t row, std::uint32_t height);
+    // The sizes that differ from the default, in index order.
+    Result<std::vector<AxisSize>> columnWidths(SheetId sheet) const;
+    Result<std::vector<AxisSize>> rowHeights(SheetId sheet) const;
     Result<void> renameSheet(SheetId sheet, std::string name);
     // Returns LastSheet when removing the only sheet left.
     Result<void> removeSheet(SheetId sheet);

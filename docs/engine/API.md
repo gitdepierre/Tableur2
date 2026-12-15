@@ -159,6 +159,14 @@ after the call; it does not read the engine again to find what changed.
   `style:text-line-through-style` and `fo:wrap-option`. The font name is written without a font declaration, so
   LibreOffice may need the font to be installed.
 
+### Column widths and row heights (F12)
+
+- `setColumnWidth(sheet, column, width)` and `setRowHeight(sheet, row, height)` set a size in pixels at 100% zoom.
+  Zero restores the default (96 for columns, 24 for rows). Widths are 8 to 2000, heights are 8 to 1000. Sizes are
+  undoable.
+- `columnWidths(sheet)` and `rowHeights(sheet)` list the sizes that differ from the default, in index order.
+- The ODS file stores them as column and row styles, in inches (96 pixels to the inch) and reads them back.
+
 ## 5a. Clipboard and editing (F10)
 
 - `CellView::input` is the text that re-enters a cell when it is edited: the formula with its leading `=`, or the
@@ -216,6 +224,7 @@ Adopted:
 |---|---|---|
 | 2026-12-15 | Draft created from ADR-0018. | Owner (ADR-0018 validated) |
 | 2026-12-15 | API review rule (section 9) approved. | Owner |
+| 2026-12-15 | F12 (sizes): `setColumnWidth`, `setRowHeight`, `columnWidths`, `rowHeights`, `AxisSize`. Saved in ODS. Additive. | Pending owner review (additive) |
 | 2026-12-15 | F12 (text properties): `CellStyle` and `StylePatch` gain font family, font size, underline, strikethrough and wrap. Saved in ODS. Additive. | Pending owner review (additive) |
 | 2026-12-15 | F12 (find): `Workbook::find`. Additive. Only ASCII case is folded. | Pending owner review (additive) |
 | 2026-12-15 | F8 (formatting): `StylePatch`, `applyPatch`, `Workbook::formatRange`. Additive. Areas are limited to 1,000,000 cells. | Pending owner review (additive) |
