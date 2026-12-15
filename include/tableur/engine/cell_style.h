@@ -7,6 +7,8 @@
 namespace tableur {
 
 enum class HorizontalAlign { General, Left, Center, Right };
+// Where text sits vertically in a cell. Middle is the default (FR-S04).
+enum class VerticalAlign { Top, Middle, Bottom };
 
 enum class NumberFormatKind { General, Fixed, Percent };
 
@@ -44,6 +46,7 @@ struct CellStyle {
     std::uint32_t textColor = 0x000000;
     std::optional<std::uint32_t> fillColor;
     HorizontalAlign align = HorizontalAlign::General;
+    VerticalAlign vertical = VerticalAlign::Middle;
     NumberFormat number;
 
     friend bool operator==(const CellStyle&, const CellStyle&) = default;
@@ -57,6 +60,7 @@ struct StylePatch {
     std::optional<std::uint32_t> fillColor;
     bool clearFill = false;  // removes the fill; checked after fillColor
     std::optional<HorizontalAlign> align;
+    std::optional<VerticalAlign> vertical;
     std::optional<NumberFormat> number;
     std::optional<bool> underline;
     std::optional<bool> strikethrough;
@@ -80,6 +84,7 @@ inline CellStyle applyPatch(CellStyle style, const StylePatch& patch) {
     if (patch.underline) style.underline = *patch.underline;
     if (patch.strikethrough) style.strikethrough = *patch.strikethrough;
     if (patch.wrap) style.wrap = *patch.wrap;
+    if (patch.vertical) style.vertical = *patch.vertical;
     if (patch.fontFamily) style.fontFamily = *patch.fontFamily;
     if (patch.fontSize) style.fontSize = *patch.fontSize;
     if (patch.borders) style.borders = *patch.borders;

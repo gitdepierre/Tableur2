@@ -182,6 +182,22 @@ MainWindow::MainWindow(QWidget* parent)
         formatSelection(patch);
     });
     format->addSeparator();
+    addCommand(format, tr("Align &Top"), QKeySequence(), [this] {
+        StylePatch patch;
+        patch.vertical = VerticalAlign::Top;
+        formatSelection(patch);
+    });
+    addCommand(format, tr("Align &Middle"), QKeySequence(), [this] {
+        StylePatch patch;
+        patch.vertical = VerticalAlign::Middle;
+        formatSelection(patch);
+    });
+    addCommand(format, tr("Align &Bottom"), QKeySequence(), [this] {
+        StylePatch patch;
+        patch.vertical = VerticalAlign::Bottom;
+        formatSelection(patch);
+    });
+    format->addSeparator();
     QAction* alignLeft = addCommand(format, tr("Align &Left"), QKeySequence(), [this] {
         StylePatch patch;
         patch.align = HorizontalAlign::Left;

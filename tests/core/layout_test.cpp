@@ -22,6 +22,28 @@ TEST(Borders, PatchSetsTheEdges) {
     EXPECT_EQ(style.borders, (Borders{false, true, false, false}));
 }
 
+TEST(VerticalAlign, DefaultsToMiddleAndPatchSetsIt) {
+    Workbook book = Workbook::create().value();
+    const SheetId sheet = book.sheets().front().id;
+    const RangeAddress cell{CellAddress{0, 0}, CellAddress{0, 0}};
+    EXPECT_EQ(book.style(book.cell(sheet, CellAddress{0, 0}).value().style).vertical, VerticalAlign::Middle);
+    StylePatch top;
+    top.vertical = VerticalAlign::Top;
+    ASSERT_TRUE(book.formatRange(sheet, cell, top).ok());
+    EXPECT_EQ(book.style(book.cell(sheet, CellAddress{0, 0}).value().style).vertical, VerticalAlign::Top);
+}
+
+TEST(Fit, ListsTheFilledRowsAndColumns) {
+    Workbook book = Workbook::create().value();
+    const SheetId sheet = book.sheets().front().id;
+    ASSERT_TRUE(book.setCell(sheet, CellAddress{0, 1}, "a").ok());
+    ASSERT_TRUE(book.setCell(sheet, CellAddress{4, 1}, "b").ok());
+    ASSERT_TRUE(book.setCell(sheet, CellAddress{4, 3}, "c").ok());
+    EXPECT_EQ(book.rowsWithContent(sheet, 1).value(), (std::vector<std::uint32_t>{0, 4}));
+    const std::vector<std::uint16_t> filled{1, 3};
+    EXPECT_EQ(book.columnsWithContent(sheet, 4).value(), filled);
+}
+
 TEST(Hidden, HideAndShowRowsAndColumns) {
     Workbook book = Workbook::create().value();
     const SheetId sheet = book.sheets().front().id;
@@ -61,6 +83,9 @@ TEST(Layout, BordersAndHiddenRowsSurviveASave) {
         ASSERT_TRUE(book.formatRange(sheet, RangeAddress{CellAddress{0, 0}, CellAddress{0, 0}}, box).ok());
         ASSERT_TRUE(book.setRowHidden(sheet, 5, true).ok());   // a hidden row with no cells
         ASSERT_TRUE(book.setColumnHidden(sheet, 2, true).ok());
+        StylePatch bottom;
+        bottom.vertical = VerticalAlign::Top;
+        ASSERT_TRUE(book.formatRange(sheet, RangeAddress{CellAddress{1, 0}, CellAddress{1, 0}}, bottom).ok());
         ASSERT_TRUE(book.save(folder / "layout.ods").ok());
     }
     Workbook reopened = Workbook::open(folder / "layout.ods").value();
@@ -69,6 +94,7 @@ TEST(Layout, BordersAndHiddenRowsSurviveASave) {
     EXPECT_EQ(style.borders, (Borders{true, true, true, true}));
     EXPECT_EQ(reopened.hiddenRows(sheet).value(), std::vector<std::uint32_t>{5});
     EXPECT_EQ(reopened.hiddenColumns(sheet).value(), std::vector<std::uint16_t>{2});
+    EXPECT_EQ(reopened.style(reopened.cell(sheet, CellAddress{1, 0}).value().style).vertical, VerticalAlign::Top);
     std::error_code ec;
     fs::remove_all(folder, ec);
 }

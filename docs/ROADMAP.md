@@ -52,14 +52,13 @@ Window list (FR-W03, FR-U05); Open Recent (FR-F12); Close; Save a Copy; Full Scr
 Gridlines and Show Formulas; Fill Down and Fill Right; Clear Formats; backup copies before a save (FR-F10, the last
 five kept); font family and size, underline, strikethrough and wrap text (FR-S01, FR-S04, partly); column widths and
 row heights set by value and by dragging the header edge (FR-S11, partly); thin borders on the cell edges (FR-S01, partly); hidden rows and columns,
-which the cursor skips (FR-E12).
+which the cursor skips (FR-E12); vertical alignment (FR-S04); double-click on a header edge fits the column or row to its contents (FR-S11).
 
 Still open. Items marked *engine* need new engine API first.
 
 | Area | Missing (PRD ref) | Notes |
 |---|---|---|
-| Borders and alignment | Border width, style and colour. Vertical alignment, shrink to fit, indent, text rotation, super- and subscript (FR-S01, FR-S04). | *engine*: CellStyle has none of these. Borders are fixed thin black lines. |
-| Layout | Auto-fit on double-click of a header edge (FR-S11). | Needs the engine to report a column's last used row. Dragging and typed sizes exist. |
+| Borders and alignment | Border width, style and colour. Shrink to fit, indent, text rotation, super- and subscript (FR-S01, FR-S04). | *engine*: CellStyle has none of these. Borders are fixed thin black lines. |
 | View | Zoom 10% to 400% (FR-P05). Freeze Panes. Show Headers. Dark appearance (FR-U04). Split Window. | Show Headers needs the grid to take the header size as a value. |
 | Sheets | Reorder, duplicate, hide and unhide sheets, tab colour, rename by double-click (FR-W01). | *engine*: no sheet copy or hide. |
 | Edit | Paste Special. Delete (as a separate command from Clear Contents). Find and Replace (FR-E08). | Fill, and sizes over a range, are one undo step per row or column. |
@@ -74,6 +73,7 @@ Still open. Items marked *engine* need new engine API first.
 
 | Date | Change |
 |---|---|
+| 2026-12-15 | F12 progress: vertical alignment, auto-fit on header double-click.
 | 2026-12-15 | F12 progress: text properties, column widths and row heights, borders, hidden rows and columns, find, windows, backups. |
 | 2026-12-15 | F12 added: P1 requirements not covered by F0 to F11 (section 3). The toolbar, View, Window and Sheet menus, and Select All were added. |
 | 2026-12-15 | Fresh start. Old code and roadmap removed (kept in git history). Libraries and build configuration kept. Draft roadmap written. |

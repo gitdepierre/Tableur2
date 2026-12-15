@@ -8,6 +8,7 @@
 #include <QColor>
 #include <QCoreApplication>
 #include <QEvent>
+#include <QFontMetrics>
 #include <QFont>
 #include <QGuiApplication>
 #include <QKeyEvent>
@@ -33,6 +34,17 @@ const QColor kSelectionTint(0x1f, 0x6f, 0xeb, 40);
 QColor colourOf(std::uint32_t rgb) {
     return QColor(static_cast<int>((rgb >> 16) & 0xff), static_cast<int>((rgb >> 8) & 0xff),
                   static_cast<int>(rgb & 0xff));
+}
+
+// The font a cell's text is drawn and measured with: the base font with the cell's font properties.
+QFont fontFor(const CellStyle& style, QFont base) {
+    if (!style.fontFamily.empty()) base.setFamily(QString::fromStdString(style.fontFamily));
+    if (style.fontSize != 0) base.setPointSize(style.fontSize);
+    base.setBold(style.bold);
+    base.setItalic(style.italic);
+    base.setUnderline(style.underline);
+    base.setStrikeOut(style.strikethrough);
+    return base;
 }
 
 // Alignment when the style leaves it General: text to the left, numbers to the right, the rest centred.
@@ -329,16 +341,12 @@ void GridView::paintCells(QPainter& painter, int firstColumn, int lastColumn, in
             // With Show Formulas on, a formula cell shows its formula rather than its value.
             const std::string& shown = showFormulas_ && !cell.formula.empty() ? cell.formula : cell.text;
             if (shown.empty()) continue;
-            QFont font = painter.font();
-            if (!style.fontFamily.empty()) font.setFamily(QString::fromStdString(style.fontFamily));
-            if (style.fontSize != 0) font.setPointSize(style.fontSize);
-            font.setBold(style.bold);
-            font.setItalic(style.italic);
-            font.setUnderline(style.underline);
-            font.setStrikeOut(style.strikethrough);
-            painter.setFont(font);
+            painter.setFont(fontFor(style, painter.font()));
             painter.setPen(colourOf(style.textColor));
-            const Qt::Alignment align = alignmentFor(style, cell.kind) | Qt::AlignVCenter;
+            const Qt::Alignment vertical = style.vertical == VerticalAlign::Top      ? Qt::AlignTop
+                                           : style.vertical == VerticalAlign::Bottom ? Qt::AlignBottom
+                                                                                      : Qt::AlignVCenter;
+            const Qt::Alignment align = alignmentFor(style, cell.kind) | vertical;
             // Wrapped text is clipped to the cell; the row height is fixed, so only the first lines show.
             const Qt::TextFlag layout = style.wrap ? Qt::TextWordWrap : Qt::TextSingleLine;
             painter.drawText(screen.adjusted(kTextMargin, 0, -kTextMargin, 0), align | layout,
@@ -445,7 +453,8 @@ void GridView::finishResize() {
     const int size = std::max(1, resizeSize_ + (resizePointer_ - resizeStart_));
     resizeKind_ = ResizeKind::None;
     viewport()->update();
-    if (!book_) return;
+    // A press on the edge without a move changes nothing, so it writes nothing and adds no undo step.
+    if (!book_ || size == resizeSize_) return;
     if (columns) {
         const auto width = static_cast<std::uint32_t>(std::clamp<int>(size, static_cast<int>(kMinColumnWidth), static_cast<int>(kMaxColumnWidth)));
         if (auto set = book_->setColumnWidth(sheet_, static_cast<std::uint16_t>(resizeIndex_), width); !set) {
@@ -493,7 +502,65 @@ void GridView::mouseReleaseEvent(QMouseEvent*) {
     dragging_ = false;
 }
 
+// Padding added to the widest text so it does not touch the grid lines.
+constexpr int kTextPadding = 10;
+
+void GridView::autoFitColumn(std::uint16_t column) {
+    if (!book_) return;
+    const auto rows = book_->rowsWithContent(sheet_, column);
+    if (!rows) return;
+    int widest = 0;
+    for (std::uint32_t row : rows.value()) {
+        const auto view = book_->cell(sheet_, CellAddress{row, column});
+        if (!view.ok() || view.value().text.empty()) continue;
+        const QFontMetrics metrics(fontFor(book_->style(view.value().style), font()));
+        widest = std::max(widest, metrics.horizontalAdvance(QString::fromStdString(view.value().text)));
+    }
+    const int width = widest == 0 ? static_cast<int>(kMinColumnWidth) : widest + kTextPadding;
+    if (auto set = book_->setColumnWidth(sheet_, column,
+                                         static_cast<std::uint32_t>(std::clamp(width, static_cast<int>(kMinColumnWidth),
+                                                                               static_cast<int>(kMaxColumnWidth)))); !set) {
+        emit commandFailed(tr("Column width"), set.error());
+    }
+}
+
+void GridView::autoFitRow(std::uint32_t row) {
+    if (!book_) return;
+    const auto columns = book_->columnsWithContent(sheet_, row);
+    if (!columns) return;
+    int tallest = 0;
+    for (std::uint16_t column : columns.value()) {
+        const auto view = book_->cell(sheet_, CellAddress{row, column});
+        if (!view.ok() || view.value().text.empty()) continue;
+        const QFontMetrics metrics(fontFor(book_->style(view.value().style), font()));
+        // A wrapped cell is as tall as its text at the column's width; other cells need one line.
+        const int width = geometry_.columnWidth(column) - kTextPadding;
+        const QRect fit = metrics.boundingRect(QRect(0, 0, std::max(1, width), 0),
+                                               Qt::TextWordWrap | Qt::AlignLeft, QString::fromStdString(view.value().text));
+        tallest = std::max(tallest, fit.height() + 4);
+    }
+    const int height = tallest == 0 ? static_cast<int>(kDefaultRowHeight) : tallest;
+    if (auto set = book_->setRowHeight(sheet_, row,
+                                       static_cast<std::uint32_t>(std::clamp(height, static_cast<int>(kMinRowHeight),
+                                                                             static_cast<int>(kMaxRowHeight)))); !set) {
+        emit commandFailed(tr("Row height"), set.error());
+    }
+}
+
 void GridView::mouseDoubleClickEvent(QMouseEvent* event) {
+    // Double-clicking a header edge fits that column or row to its contents (FR-S11).
+    if (event->button() == Qt::LeftButton && startResize(event->position().toPoint())) {
+        const ResizeKind kind = resizeKind_;
+        const std::uint32_t index = resizeIndex_;
+        resizeKind_ = ResizeKind::None;
+        if (kind == ResizeKind::Column) {
+            autoFitColumn(static_cast<std::uint16_t>(index));
+        } else {
+            autoFitRow(index);
+        }
+        viewport()->update();
+        return;
+    }
     const auto cell = cellUnder(geometry_, event->position().toPoint(), horizontalScrollBar()->value(), verticalScrollBar()->value());
     if (!cell) return;
     setCurrentCell(*cell);

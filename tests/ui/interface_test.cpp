@@ -341,6 +341,17 @@ TEST(Layout, DraggingAColumnEdgeResizesTheColumn) {
     EXPECT_EQ(window.failures, 0);
 }
 
+TEST(Layout, DoubleClickingAColumnEdgeFitsTheColumnToItsText) {
+    QuietWindow window;
+    window.show();
+    const SheetId sheet = window.session()->workbook()->sheets().front().id;
+    ASSERT_TRUE(window.session()->workbook()->setCell(sheet, CellAddress{0, 1}, "a much longer piece of text than the default").ok());
+    const int edge = GridGeometry::kHeaderWidth + GridGeometry::kCellWidth * 2 - window.grid()->horizontalScrollBar()->value();
+    QTest::mouseDClick(window.grid()->viewport(), Qt::LeftButton, Qt::NoModifier, QPoint(edge, 10));
+    EXPECT_GT(window.grid()->columnPixelWidth(1), GridGeometry::kCellWidth);
+    EXPECT_EQ(window.failures, 0);
+}
+
 TEST(Window, MinimiseAndZoomAreInTheWindowMenu) {
     QuietWindow window;
     // The Window menu is built when it opens, so open it first.

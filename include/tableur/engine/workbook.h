@@ -124,6 +124,10 @@ public:
     Result<void> setColumnHidden(SheetId sheet, std::uint16_t column, bool hidden);
     Result<void> setRowHidden(SheetId sheet, std::uint32_t row, bool hidden);
     Result<std::vector<std::uint16_t>> hiddenColumns(SheetId sheet) const;
+    // The rows of a column that hold a value, in row order. Used to size a column to its contents (FR-S11).
+    Result<std::vector<std::uint32_t>> rowsWithContent(SheetId sheet, std::uint16_t column) const;
+    // The columns of a row that hold a value, in column order. Used to size a row to its contents (FR-S11).
+    Result<std::vector<std::uint16_t>> columnsWithContent(SheetId sheet, std::uint32_t row) const;
     Result<std::vector<std::uint32_t>> hiddenRows(SheetId sheet) const;
     Result<void> renameSheet(SheetId sheet, std::string name);
     // Returns LastSheet when removing the only sheet left.

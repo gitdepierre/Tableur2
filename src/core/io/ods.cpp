@@ -272,6 +272,11 @@ void writeAutomaticStyles(pugi::xml_node automatic, const DocumentRecord& docume
             if (style.strikethrough) text.append_attribute("style:text-line-through-style") = "solid";
             if (style.textColor != 0) text.append_attribute("fo:color") = hexColour(style.textColor).c_str();
         }
+        if (style.vertical != VerticalAlign::Middle) {
+            pugi::xml_node cell = node.child("style:table-cell-properties");
+            if (!cell) cell = node.append_child("style:table-cell-properties");
+            cell.append_attribute("style:vertical-align") = style.vertical == VerticalAlign::Top ? "top" : "bottom";
+        }
         if (style.align != HorizontalAlign::General) {
             const char* value = style.align == HorizontalAlign::Left     ? "start"
                                 : style.align == HorizontalAlign::Center ? "center"
@@ -537,6 +542,9 @@ private:
         }
         if (const auto color = parseHexColour(text.attribute("fo:color").value())) style.textColor = *color;
         const std::string align = node.child("style:paragraph-properties").attribute("fo:text-align").value();
+        const std::string vertical = node.child("style:table-cell-properties").attribute("style:vertical-align").value();
+        if (vertical == "top") style.vertical = VerticalAlign::Top;
+        if (vertical == "bottom") style.vertical = VerticalAlign::Bottom;
         if (align == "start" || align == "left") style.align = HorizontalAlign::Left;
         if (align == "center") style.align = HorizontalAlign::Center;
         if (align == "end" || align == "right") style.align = HorizontalAlign::Right;

@@ -1067,6 +1067,26 @@ Result<void> Workbook::setRowHidden(SheetId sheet, std::uint32_t row, bool hidde
     return {};
 }
 
+Result<std::vector<std::uint32_t>> Workbook::rowsWithContent(SheetId sheet, std::uint16_t column) const {
+    const Impl::SheetEntry* entry = impl_->findSheet(sheet);
+    if (!entry) return error(EngineError::Code::NoSuchSheet, "no sheet with this id");
+    std::vector<std::uint32_t> rows;
+    entry->cells.forEach([&](CellAddress at, const StoredCell&) {
+        if (at.column == column) rows.push_back(at.row);
+    });
+    return rows;
+}
+
+Result<std::vector<std::uint16_t>> Workbook::columnsWithContent(SheetId sheet, std::uint32_t row) const {
+    const Impl::SheetEntry* entry = impl_->findSheet(sheet);
+    if (!entry) return error(EngineError::Code::NoSuchSheet, "no sheet with this id");
+    std::vector<std::uint16_t> columns;
+    entry->cells.forEach([&](CellAddress at, const StoredCell&) {
+        if (at.row == row) columns.push_back(at.column);
+    });
+    return columns;
+}
+
 Result<std::vector<std::uint16_t>> Workbook::hiddenColumns(SheetId sheet) const {
     const Impl::SheetEntry* entry = impl_->findSheet(sheet);
     if (!entry) return error(EngineError::Code::NoSuchSheet, "no sheet with this id");
