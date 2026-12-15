@@ -11,6 +11,7 @@ add_executable(tableur_core_tests
     ods_test.cpp
     csv_test.cpp
     style_test.cpp
+    workbook_contract_test.cpp
 )
 
 target_link_libraries(tableur_core_tests PRIVATE tableur_core GTest::gtest_main)

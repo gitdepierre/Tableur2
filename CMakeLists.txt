@@ -51,11 +51,15 @@ FetchContent_MakeAvailable(libzip)
 # Engine library: standard C++20, no Qt (ADR-0008, ADR-0018).
 add_subdirectory(src/core)
 
-# Sources are added as they are written:
-#   add_subdirectory(src/ui)       Qt Widgets interface (needs Qt 6.5+)
-#   add_subdirectory(src/app)      application entry point
-# Qt is found when the UI is added:
-#   find_package(Qt6 6.5 REQUIRED COMPONENTS Core Gui Widgets)
+# Qt Widgets interface and application (ADR-0003, ADR-0005). The UI uses the public engine API only (ADR-0018).
+if(TABLEUR_BUILD_UI)
+    if(NOT TABLEUR_QT_PREFIX AND NOT DEFINED ENV{TABLEUR_QT_PREFIX} AND NOT CMAKE_PREFIX_PATH)
+        message(FATAL_ERROR "Set TABLEUR_QT_PREFIX to a Qt 6.5 or later install, or disable TABLEUR_BUILD_UI.")
+    endif()
+    find_package(Qt6 6.5 REQUIRED COMPONENTS Core Gui Widgets Test)
+    add_subdirectory(src/ui)
+    add_subdirectory(src/app)
+endif()
 
 if(TABLEUR_BUILD_TESTS)
     enable_testing()
@@ -67,5 +71,11 @@ if(TABLEUR_BUILD_TESTS)
     set(gtest_force_shared_crt ON CACHE BOOL "" FORCE)
     FetchContent_MakeAvailable(googletest)
     add_subdirectory(tests/core)
-    # Further suites are added with their sources (tests/ui).
+    if(TABLEUR_BUILD_UI)
+        add_subdirectory(tests/ui)
+        # The UI must not include engine internals (ARCHITECTURE section 2).
+        add_test(NAME ui_boundary
+            COMMAND ${CMAKE_COMMAND} -DSOURCE_DIR=${PROJECT_SOURCE_DIR}
+                    -P ${PROJECT_SOURCE_DIR}/tests/boundary/check_ui_boundary.cmake)
+    endif()
 endif()
