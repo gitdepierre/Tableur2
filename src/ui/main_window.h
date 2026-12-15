@@ -62,6 +62,11 @@ public:
     void addSheet();
     void renameCurrentSheet(const QString& name);
     void deleteCurrentSheet();
+    void duplicateCurrentSheet();
+    void moveCurrentSheet(int step);
+    void setCurrentSheetHidden(bool hidden);
+    void chooseHiddenSheet();
+    void renameCurrentSheetWithDialog();
     // Rows and columns (FR-E11): insert above, or insert left of, the selection; delete the selected rows or columns.
     void insertRowsAtSelection();
     void insertColumnsAtSelection();

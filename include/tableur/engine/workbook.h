@@ -132,6 +132,11 @@ public:
     Result<void> renameSheet(SheetId sheet, std::string name);
     // Returns LastSheet when removing the only sheet left.
     Result<void> removeSheet(SheetId sheet);
+    // Sheet order, duplication and visibility (FR-W01). Hidden sheets keep their content. At least one sheet must
+    // stay visible: hiding the last visible sheet is refused with LastSheet. Undoable.
+    Result<void> moveSheet(SheetId sheet, std::size_t index);
+    Result<SheetId> duplicateSheet(SheetId sheet);
+    Result<void> setSheetHidden(SheetId sheet, bool hidden);
     std::vector<SheetInfo> sheets() const;
 
     // Cells. Input is what the user typed: a number, TRUE or FALSE, text, or an empty string

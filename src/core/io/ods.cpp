@@ -303,6 +303,7 @@ std::string contentXml(const DocumentRecord& document) {
     for (const SheetRecord& sheet : document.sheets) {
         pugi::xml_node table = spreadsheet.append_child("table:table");
         table.append_attribute("table:name") = sheet.name.c_str();
+        if (sheet.hidden) table.append_attribute("table:display") = "false";
         writeSheetColumns(table, sheet);
         writeSheetContent(table, sheet);
     }
@@ -709,6 +710,7 @@ Result<DocumentRecord> readOds(const std::filesystem::path& file) {
     for (pugi::xml_node table : root.child("office:body").child("office:spreadsheet").children("table:table")) {
         SheetRecord sheet;
         sheet.name = table.attribute("table:name").value();
+        sheet.hidden = std::string(table.attribute("table:display").value()) == "false";
         std::uint32_t column = 0;
         readColumns(table, sheet, column, styles);
         std::uint32_t row = 0;

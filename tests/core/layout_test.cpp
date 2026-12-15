@@ -33,6 +33,50 @@ TEST(VerticalAlign, DefaultsToMiddleAndPatchSetsIt) {
     EXPECT_EQ(book.style(book.cell(sheet, CellAddress{0, 0}).value().style).vertical, VerticalAlign::Top);
 }
 
+TEST(SheetOps, MoveDuplicateAndHide) {
+    Workbook book = Workbook::create().value();
+    const SheetId first = book.sheets().front().id;
+    const SheetId second = book.addSheet("Two").value();
+    ASSERT_TRUE(book.moveSheet(second, 0).ok());
+    EXPECT_EQ(book.sheets().front().id, second);
+    ASSERT_TRUE(book.undo().ok());
+    EXPECT_EQ(book.sheets().front().id, first);
+
+    ASSERT_TRUE(book.setCell(first, CellAddress{0, 0}, "kept").ok());
+    const SheetId copy = book.duplicateSheet(first).value();
+    EXPECT_EQ(book.sheets().back().name, "Sheet1 (2)");
+    EXPECT_EQ(book.cell(copy, CellAddress{0, 0}).value().text, "kept");
+
+    ASSERT_TRUE(book.setSheetHidden(first, true).ok());
+    EXPECT_TRUE(book.sheets().front().hidden);
+    EXPECT_EQ(book.cell(first, CellAddress{0, 0}).value().text, "kept");
+}
+
+TEST(SheetOps, LastVisibleSheetCannotBeHidden) {
+    Workbook book = Workbook::create().value();
+    const SheetId only = book.sheets().front().id;
+    EXPECT_EQ(book.setSheetHidden(only, true).error().code, EngineError::Code::LastSheet);
+}
+
+TEST(SheetOps, HiddenSheetSurvivesASave) {
+    static std::atomic<int> counter{0};
+    const fs::path folder = fs::temp_directory_path() / ("tableur-sheets-" + std::to_string(::getpid()) + "-" + std::to_string(counter++));
+    fs::create_directories(folder);
+    {
+        Workbook book = Workbook::create().value();
+        const SheetId extra = book.addSheet("Extra").value();
+        ASSERT_TRUE(book.setSheetHidden(extra, true).ok());
+        ASSERT_TRUE(book.save(folder / "sheets.ods").ok());
+    }
+    Workbook reopened = Workbook::open(folder / "sheets.ods").value();
+    const auto sheets = reopened.sheets();
+    ASSERT_EQ(sheets.size(), 2u);
+    EXPECT_FALSE(sheets[0].hidden);
+    EXPECT_TRUE(sheets[1].hidden);
+    std::error_code ec;
+    fs::remove_all(folder, ec);
+}
+
 TEST(Fit, ListsTheFilledRowsAndColumns) {
     Workbook book = Workbook::create().value();
     const SheetId sheet = book.sheets().front().id;

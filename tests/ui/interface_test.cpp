@@ -27,6 +27,9 @@ class QuietWindow : public MainWindow {
 public:
     int failures = 0;
 
+    // The number of visible sheet tabs.
+    int sheetTabCount() const { return findChild<QTabBar*>("sheetTabs")->count(); }
+
 protected:
     void reportError(const QString&, const EngineError&) override { ++failures; }
 };
@@ -363,6 +366,20 @@ TEST(View, ZoomScalesTheGridAndTheStatusBarShowsIt) {
     EXPECT_DOUBLE_EQ(window.grid()->zoom(), GridView::kMinZoom);
     menuItem(window, "&View", "&Actual Size")->trigger();
     EXPECT_DOUBLE_EQ(window.grid()->zoom(), 1.0);
+    EXPECT_EQ(window.failures, 0);
+}
+
+TEST(Sheets, DuplicateMoveHideAndShowFromTheSheetMenu) {
+    QuietWindow window;
+    const auto* book = window.session()->workbook();
+    menuItem(window, "&Sheet", "&Duplicate Sheet")->trigger();
+    EXPECT_EQ(window.sheetTabCount(), 2);
+    EXPECT_EQ(book->sheets().size(), 2u);
+    menuItem(window, "&Sheet", "Move &Left")->trigger();
+    EXPECT_EQ(book->sheets().front().name, "Sheet1 (2)");
+    menuItem(window, "&Sheet", "&Hide Sheet")->trigger();
+    EXPECT_EQ(window.sheetTabCount(), 1);
+    EXPECT_TRUE(book->sheets()[0].hidden);  // the copy, which was moved to the front
     EXPECT_EQ(window.failures, 0);
 }
 

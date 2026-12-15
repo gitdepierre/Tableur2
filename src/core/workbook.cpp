@@ -179,6 +179,7 @@ struct Workbook::Impl : formula::Resolver {
         std::map<std::uint32_t, std::uint32_t> rowHeights;
         std::set<std::uint16_t> hiddenColumns;
         std::set<std::uint32_t> hiddenRows;
+        bool hidden = false;
     };
 
     struct Location {
@@ -514,6 +515,7 @@ struct Workbook::Impl : formula::Resolver {
             record.columnWidths = entry.columnWidths;
             record.rowHeights = entry.rowHeights;
             record.hiddenColumns = entry.hiddenColumns;
+            record.hidden = entry.hidden;
             record.hiddenRows = entry.hiddenRows;
             entry.cells.forEach([&](CellAddress at, const StoredCell& cell) {
                 record.cells.push_back(io::CellRecord{at, cell.value, cell.formula, cell.style.value});
@@ -555,7 +557,7 @@ Result<Workbook> Workbook::open(const std::filesystem::path& file) {
             return EngineError{EngineError::Code::CorruptFile, "a sheet name in the file is not valid"};
         }
         Impl::SheetEntry entry{SheetId{impl->nextSheetId++}, sheet.name, Sheet{}, sheet.columnWidths, sheet.rowHeights,
-                               sheet.hiddenColumns, sheet.hiddenRows};
+                               sheet.hiddenColumns, sheet.hiddenRows, sheet.hidden};
         for (io::CellRecord& record : sheet.cells) {
             StoredCell cell;
             if (record.formula) {
@@ -625,11 +627,64 @@ Result<void> Workbook::removeSheet(SheetId sheet) {
     return {};
 }
 
+Result<void> Workbook::moveSheet(SheetId sheet, std::size_t index) {
+    if (!impl_->findSheet(sheet)) return error(EngineError::Code::NoSuchSheet, "no sheet with this id");
+    if (index >= impl_->sheets.size()) return error(EngineError::Code::OutOfRange, "sheet position is out of range");
+    const auto from = std::find_if(impl_->sheets.begin(), impl_->sheets.end(), [&](const Impl::SheetEntry& s) { return s.id == sheet; });
+    if (static_cast<std::size_t>(from - impl_->sheets.begin()) == index) return {};
+    impl_->record(false);
+    Impl::SheetEntry moved = std::move(*from);
+    impl_->sheets.erase(from);
+    impl_->sheets.insert(impl_->sheets.begin() + static_cast<std::ptrdiff_t>(index), std::move(moved));
+    impl_->changes.sheetsChanged.push_back(sheet);
+    impl_->deliver();
+    return {};
+}
+
+Result<SheetId> Workbook::duplicateSheet(SheetId sheet) {
+    const Impl::SheetEntry* source = impl_->findSheet(sheet);
+    if (!source) return error(EngineError::Code::NoSuchSheet, "no sheet with this id");
+    // The first free name in the series "Name (2)", "Name (3)", ...
+    std::string name;
+    for (int number = 2;; ++number) {
+        name = source->name + " (" + std::to_string(number) + ")";
+        if (impl_->checkName(name, SheetId{0})) break;
+    }
+    impl_->record(false);
+    const SheetId id{impl_->nextSheetId++};
+    Impl::SheetEntry copy = *impl_->findSheet(sheet);
+    copy.id = id;
+    copy.name = std::move(name);
+    copy.hidden = false;
+    impl_->sheets.push_back(std::move(copy));
+    impl_->changes.sheetsChanged.push_back(id);
+    impl_->markAllFormulasDirty();
+    impl_->recalculate();
+    impl_->deliver();
+    return id;
+}
+
+Result<void> Workbook::setSheetHidden(SheetId sheet, bool hidden) {
+    Impl::SheetEntry* entry = impl_->findSheet(sheet);
+    if (!entry) return error(EngineError::Code::NoSuchSheet, "no sheet with this id");
+    if (entry->hidden == hidden) return {};
+    if (hidden) {
+        const auto visible = std::count_if(impl_->sheets.begin(), impl_->sheets.end(),
+                                           [](const Impl::SheetEntry& s) { return !s.hidden; });
+        if (visible <= 1) return error(EngineError::Code::LastSheet, "a workbook keeps at least one visible sheet");
+    }
+    impl_->record(false);
+    entry->hidden = hidden;
+    impl_->changes.sheetsChanged.push_back(sheet);
+    impl_->deliver();
+    return {};
+}
+
 std::vector<SheetInfo> Workbook::sheets() const {
     std::vector<SheetInfo> result;
     result.reserve(impl_->sheets.size());
     for (const auto& s : impl_->sheets) {
-        result.push_back(SheetInfo{s.id, s.name, false});
+        result.push_back(SheetInfo{s.id, s.name, s.hidden});
     }
     return result;
 }

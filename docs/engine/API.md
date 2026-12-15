@@ -176,6 +176,15 @@ after the call; it does not read the engine again to find what changed.
 - `setColumnHidden`, `setRowHidden`, `hiddenColumns` and `hiddenRows` hide and show columns and rows. A hidden column
   or row keeps its content and its size. Changes are undoable. ODS stores them with `table:visibility="collapse"`.
 
+### Sheet order, duplication and visibility (F12)
+
+- `moveSheet(sheet, index)` places a sheet at a position among all sheets, hidden ones included.
+- `duplicateSheet(sheet)` copies a sheet's content, sizes and hidden rows and columns under the name "Name (2)", or the
+  next free number. The copy is visible.
+- `setSheetHidden(sheet, hidden)` hides or shows a sheet. Hiding the last visible sheet fails with `LastSheet`. ODS
+  stores a hidden sheet with `table:display="false"`.
+- All three are undoable. `SheetInfo.hidden` reports visibility.
+
 ## 5a. Clipboard and editing (F10)
 
 - `CellView::input` is the text that re-enters a cell when it is edited: the formula with its leading `=`, or the
@@ -233,6 +242,7 @@ Adopted:
 |---|---|---|
 | 2026-12-15 | Draft created from ADR-0018. | Owner (ADR-0018 validated) |
 | 2026-12-15 | API review rule (section 9) approved. | Owner |
+| 2026-12-15 | F12 (sheet order, duplicate, hidden sheets): `moveSheet`, `duplicateSheet`, `setSheetHidden`, `SheetInfo.hidden`. Saved in ODS. Additive. | Pending owner review (additive) |
 | 2026-12-15 | F12 (borders and hidden rows and columns): `Borders`, `StylePatch.borders`, `setColumnHidden`, `setRowHidden`, `hiddenColumns`, `hiddenRows`. Saved in ODS. Additive. | Pending owner review (additive) |
 | 2026-12-15 | F12 (sizes): `setColumnWidth`, `setRowHeight`, `columnWidths`, `rowHeights`, `AxisSize`. Saved in ODS. Additive. | Pending owner review (additive) |
 | 2026-12-15 | F12 (text properties): `CellStyle` and `StylePatch` gain font family, font size, underline, strikethrough and wrap. Saved in ODS. Additive. | Pending owner review (additive) |

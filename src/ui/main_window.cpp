@@ -23,6 +23,7 @@
 #include <QStatusBar>
 #include <QStringList>
 #include <QInputDialog>
+#include <QMouseEvent>
 #include <QTabBar>
 #include <QTimer>
 #include <QToolBar>
@@ -284,15 +285,14 @@ MainWindow::MainWindow(QWidget* parent)
 
     QMenu* sheet = menuBar()->addMenu(tr("&Sheet"));
     addCommand(sheet, tr("&Add Sheet"), QKeySequence(), [this] { addSheet(); });
-    addCommand(sheet, tr("&Rename Sheet..."), QKeySequence(), [this] {
-        if (!session_->workbook()) return;
-        bool ok = false;
-        const QString current = tabs_->tabText(tabs_->currentIndex());
-        const QString name = QInputDialog::getText(this, tr("Rename Sheet"), tr("Sheet name:"), QLineEdit::Normal,
-                                                   current, &ok);
-        if (ok) renameCurrentSheet(name);
-    });
+    addCommand(sheet, tr("&Rename Sheet..."), QKeySequence(), [this] { renameCurrentSheetWithDialog(); });
     addCommand(sheet, tr("&Delete Sheet"), QKeySequence(), [this] { deleteCurrentSheet(); });
+    sheet->addSeparator();
+    addCommand(sheet, tr("&Duplicate Sheet"), QKeySequence(), [this] { duplicateCurrentSheet(); });
+    addCommand(sheet, tr("Move &Left"), QKeySequence(), [this] { moveCurrentSheet(-1); });
+    addCommand(sheet, tr("Move &Right"), QKeySequence(), [this] { moveCurrentSheet(1); });
+    addCommand(sheet, tr("&Hide Sheet"), QKeySequence(), [this] { setCurrentSheetHidden(true); });
+    addCommand(sheet, tr("Sho&w Sheet..."), QKeySequence(), [this] { chooseHiddenSheet(); });
 
     QMenu* view = menuBar()->addMenu(tr("&View"));
     QAction* formulaBarAction = view->addAction(tr("&Formula Bar"));
@@ -375,6 +375,7 @@ MainWindow::MainWindow(QWidget* parent)
 
     // Sheet tabs, then the name box and formula bar, then the grid. The cell line is in the status bar.
     tabs_->setObjectName("sheetTabs");
+    tabs_->installEventFilter(this);
     tabs_->setExpanding(false);
     grid_->setObjectName("grid");
     formulaBar_->setObjectName("formulaBar");
@@ -494,6 +495,16 @@ bool MainWindow::eventFilter(QObject* watched, QEvent* event) {
         grid_->cancelEdit();
         grid_->setFocus();
         return true;
+    }
+    // A double-click on a sheet tab renames that sheet (FR-W01).
+    if (watched == tabs_ && event->type() == QEvent::MouseButtonDblClick) {
+        const auto* mouse = static_cast<QMouseEvent*>(event);
+        const int index = tabs_->tabAt(mouse->position().toPoint());
+        if (index >= 0) {
+            tabs_->setCurrentIndex(index);
+            renameCurrentSheetWithDialog();
+            return true;
+        }
     }
     return QMainWindow::eventFilter(watched, event);
 }
@@ -728,6 +739,83 @@ void MainWindow::renameCurrentSheet(const QString& name) {
         reportError(tr("Rename sheet"), renamed.error());
     }
     refreshSheets();
+}
+
+void MainWindow::duplicateCurrentSheet() {
+    Workbook* book = session_->workbook();
+    if (!book) return;
+    if (grid_->isEditing() && !grid_->commitEdit()) return;
+    auto copy = book->duplicateSheet(currentSheet_);
+    if (!copy) {
+        reportError(tr("Duplicate sheet"), copy.error());
+        return;
+    }
+    currentSheet_ = copy.value();
+    refreshSheets();
+}
+
+// Moves the current sheet one place left (-1) or right (+1) among all sheets, hidden ones included.
+void MainWindow::moveCurrentSheet(int step) {
+    Workbook* book = session_->workbook();
+    if (!book) return;
+    if (grid_->isEditing() && !grid_->commitEdit()) return;
+    const auto sheets = book->sheets();
+    const auto position = std::find_if(sheets.begin(), sheets.end(), [&](const SheetInfo& s) { return s.id == currentSheet_; });
+    if (position == sheets.end()) return;
+    const long target = (position - sheets.begin()) + step;
+    if (target < 0 || target >= static_cast<long>(sheets.size())) return;
+    if (auto moved = book->moveSheet(currentSheet_, static_cast<std::size_t>(target)); !moved) {
+        reportError(tr("Move sheet"), moved.error());
+    }
+    refreshSheets();
+}
+
+void MainWindow::setCurrentSheetHidden(bool hidden) {
+    Workbook* book = session_->workbook();
+    if (!book) return;
+    if (grid_->isEditing() && !grid_->commitEdit()) return;
+    if (auto set = book->setSheetHidden(currentSheet_, hidden); !set) {
+        reportError(hidden ? tr("Hide sheet") : tr("Show sheet"), set.error());
+        return;
+    }
+    refreshSheets();
+}
+
+// Asks which hidden sheet to show and shows it.
+void MainWindow::chooseHiddenSheet() {
+    Workbook* book = session_->workbook();
+    if (!book) return;
+    QStringList names;
+    std::vector<SheetId> ids;
+    for (const SheetInfo& info : book->sheets()) {
+        if (!info.hidden) continue;
+        names << QString::fromStdString(info.name);
+        ids.push_back(info.id);
+    }
+    if (names.isEmpty()) {
+        statusBar()->showMessage(tr("There are no hidden sheets."), 5000);
+        return;
+    }
+    bool ok = false;
+    const QString chosen = QInputDialog::getItem(this, tr("Show Sheet"), tr("Sheet:"), names, 0, false, &ok);
+    if (!ok) return;
+    const int index = names.indexOf(chosen);
+    if (index < 0) return;
+    if (auto set = book->setSheetHidden(ids[static_cast<std::size_t>(index)], false); !set) {
+        reportError(tr("Show sheet"), set.error());
+        return;
+    }
+    currentSheet_ = ids[static_cast<std::size_t>(index)];
+    refreshSheets();
+}
+
+
+void MainWindow::renameCurrentSheetWithDialog() {
+    if (!session_->workbook()) return;
+    bool ok = false;
+    const QString current = tabs_->tabText(tabs_->currentIndex());
+    const QString name = QInputDialog::getText(this, tr("Rename Sheet"), tr("Sheet name:"), QLineEdit::Normal, current, &ok);
+    if (ok) renameCurrentSheet(name);
 }
 
 void MainWindow::deleteCurrentSheet() {
@@ -1067,6 +1155,7 @@ void MainWindow::refreshSheets() {
     if (book) {
         const auto sheets = book->sheets();
         for (const SheetInfo& info : sheets) {
+            if (info.hidden) continue;  // hidden sheets are listed under Sheet > Show Sheet
             const int index = tabs_->addTab(QString::fromStdString(info.name));
             tabs_->setTabData(index, QVariant::fromValue(info.id.value));
             if (selected < 0 || info.id == target) selected = index;

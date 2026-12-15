@@ -24,6 +24,7 @@ struct CellRecord {
 
 struct SheetRecord {
     std::string name;
+    bool hidden = false;
     std::vector<CellRecord> cells;  // row-major
     std::map<std::uint16_t, std::uint32_t> columnWidths;  // pixels; only sizes other than the default
     std::map<std::uint32_t, std::uint32_t> rowHeights;
