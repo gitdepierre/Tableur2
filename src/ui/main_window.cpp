@@ -368,6 +368,10 @@ MainWindow::MainWindow(QWidget* parent)
     QAction* actualSize = view->addAction(tr("&Actual Size"));
     actualSize->setShortcut(Qt::CTRL | Qt::Key_0);
     connect(actualSize, &QAction::triggered, this, [this] { grid_->setZoom(1.0); });
+    QAction* headersAction = view->addAction(tr("Show &Headers"));
+    headersAction->setCheckable(true);
+    headersAction->setChecked(true);
+    connect(headersAction, &QAction::toggled, this, [this](bool shown) { grid_->setShowHeaders(shown); });
     QAction* formulasAction = view->addAction(tr("Show &Formulas"));
     formulasAction->setCheckable(true);
     connect(formulasAction, &QAction::toggled, this, [this](bool shown) { grid_->setShowFormulas(shown); });

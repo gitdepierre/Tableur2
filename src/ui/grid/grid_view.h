@@ -59,6 +59,11 @@ public:
     void selectAll();
     // View options (FR-U04). Formulas are shown instead of values; gridlines can be hidden.
     void setShowGridlines(bool show);
+    // The row and column headers (View > Show Headers). Hidden headers take no space; the grid starts at the edge.
+    void setShowHeaders(bool show);
+    bool showHeaders() const { return showHeaders_; }
+    int headerWidth() const { return showHeaders_ ? GridGeometry::kHeaderWidth : 0; }
+    int headerHeight() const { return showHeaders_ ? GridGeometry::kHeaderHeight : 0; }
     // Zoom from 10% to 400% (FR-P05). The grid is painted scaled; positions are converted back for mouse input.
     static constexpr double kMinZoom = 0.1;
     static constexpr double kMaxZoom = 4.0;
@@ -95,6 +100,7 @@ private:
     // Mouse positions in grid units, which are independent of the zoom factor.
     QPoint gridPoint(const QPointF& position) const;
     double zoom_ = 1.0;
+    bool showHeaders_ = true;
     void ensureVisible(CellAddress at);
     void moveCursor(int rowStep, int columnStep, bool extend);
     void extendSelectionTo(CellAddress at);

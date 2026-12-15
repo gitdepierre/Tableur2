@@ -418,6 +418,20 @@ TEST(Edit, PasteSpecialSubmenuIsInTheEditMenu) {
     EXPECT_EQ(window.failures, 0);
 }
 
+TEST(View, HidingHeadersGivesTheGridTheWholeWindow) {
+    QuietWindow window;
+    window.show();
+    const int withHeaders = window.grid()->headerWidth();
+    EXPECT_EQ(withHeaders, GridGeometry::kHeaderWidth);
+    menuItem(window, "&View", "Show &Headers")->trigger();
+    EXPECT_FALSE(window.grid()->showHeaders());
+    EXPECT_EQ(window.grid()->headerWidth(), 0);
+    EXPECT_EQ(window.grid()->headerHeight(), 0);
+    menuItem(window, "&View", "Show &Headers")->trigger();
+    EXPECT_EQ(window.grid()->headerWidth(), GridGeometry::kHeaderWidth);
+    EXPECT_EQ(window.failures, 0);
+}
+
 TEST(Window, MinimiseAndZoomAreInTheWindowMenu) {
     QuietWindow window;
     // The Window menu is built when it opens, so open it first.
