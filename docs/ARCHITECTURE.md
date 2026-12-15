@@ -11,7 +11,7 @@ Tableur is a desktop spreadsheet application inspired by LibreOffice Calc. It ha
 
 | Area | Path | Depends on | Role |
 |---|---|---|---|
-| Engine | `src/engine`, `include/tableur/engine` | Standard C++20, pugixml, libzip | Workbook model, formulas, recalculation, undo, file formats. No Qt. |
+| Engine | `src/core`, `include/tableur/engine` | Standard C++20, pugixml, libzip | Workbook model, formulas, recalculation, undo, file formats. No Qt. |
 | UI | `src/ui` | Engine public API, Qt 6 Widgets | Window, grid, menus, toolbar, dialogs. |
 | Application | `src/app` | UI | Entry point. |
 
@@ -22,10 +22,10 @@ Tests: `tests/engine` (engine unit and contract tests), `tests/ui` (UI tests, of
 
 - **The engine does not depend on Qt** (ADR-0008). CMake fails the configuration if it does.
 - **The UI uses only the public engine API** (ADR-0018): the headers in `include/tableur/engine/` and the contract in
-  [engine/API.md](engine/API.md). It never includes engine internals under `src/engine`.
+  [engine/API.md](engine/API.md). It never includes engine internals under `src/core`.
 - **The fake engine** in `tests/fakes` implements the same API and must pass the same contract tests as the real
   engine. Its behaviour is kept in step with `engine/API.md`.
-- **A boundary check** fails the build when a file under `src/ui` includes a header from `src/engine`. It is
+- **A boundary check** fails the build when a file under `src/ui` includes a header from `src/core`. It is
   planned with the first UI milestone (F9).
 - **Qt types never appear in the engine API.** Strings are UTF-8 `std::string`. Conversions to and from `QString`
   happen in the UI.

@@ -1,8 +1,8 @@
 cmake_minimum_required(VERSION 3.25)
 
 # Tableur: a spreadsheet application written in C++20 with Qt 6.
-# Fresh start: the old engine and UI were removed. The engine (to be written under
-# src/engine) must have no Qt dependency (ADR-0008); the UI will depend on the public
+# Fresh start: the old engine and UI were removed. The engine (under
+# src/core) must have no Qt dependency (ADR-0008); the UI will depend on the public
 # engine API only (ADR-0018, docs/engine/API.md).
 project(Tableur
     VERSION 0.1.0
@@ -48,8 +48,10 @@ set(ENABLE_MBEDTLS OFF CACHE BOOL "" FORCE)
 set(ENABLE_COMMONCRYPTO OFF CACHE BOOL "" FORCE)
 FetchContent_MakeAvailable(libzip)
 
+# Engine library: standard C++20, no Qt (ADR-0008, ADR-0018).
+add_subdirectory(src/core)
+
 # Sources are added as they are written:
-#   add_subdirectory(src/engine)   engine library (no Qt)
 #   add_subdirectory(src/ui)       Qt Widgets interface (needs Qt 6.5+)
 #   add_subdirectory(src/app)      application entry point
 # Qt is found when the UI is added:
@@ -64,5 +66,6 @@ if(TABLEUR_BUILD_TESTS)
     set(INSTALL_GTEST OFF CACHE BOOL "" FORCE)
     set(gtest_force_shared_crt ON CACHE BOOL "" FORCE)
     FetchContent_MakeAvailable(googletest)
-    # Test suites are added with their sources (tests/engine, tests/ui).
+    add_subdirectory(tests/core)
+    # Further suites are added with their sources (tests/ui).
 endif()
