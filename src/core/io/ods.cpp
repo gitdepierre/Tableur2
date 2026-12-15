@@ -168,14 +168,20 @@ void writeAutomaticStyles(pugi::xml_node automatic, const DocumentRecord& docume
         if (style.number.kind != NumberFormatKind::General) {
             node.append_attribute("style:data-style-name") = dataStyleName(index).c_str();
         }
-        if (style.fillColor) {
-            node.append_child("style:table-cell-properties")
-                .append_attribute("fo:background-color") = hexColour(*style.fillColor).c_str();
+        if (style.fillColor || style.wrap) {
+            pugi::xml_node cell = node.append_child("style:table-cell-properties");
+            if (style.fillColor) cell.append_attribute("fo:background-color") = hexColour(*style.fillColor).c_str();
+            if (style.wrap) cell.append_attribute("fo:wrap-option") = "wrap";
         }
-        if (style.bold || style.italic || style.textColor != 0) {
+        if (style.bold || style.italic || style.underline || style.strikethrough || style.textColor != 0 ||
+            !style.fontFamily.empty() || style.fontSize != 0) {
             pugi::xml_node text = node.append_child("style:text-properties");
+            if (!style.fontFamily.empty()) text.append_attribute("style:font-name") = style.fontFamily.c_str();
+            if (style.fontSize != 0) text.append_attribute("fo:font-size") = (std::to_string(style.fontSize) + "pt").c_str();
             if (style.bold) text.append_attribute("fo:font-weight") = "bold";
             if (style.italic) text.append_attribute("fo:font-style") = "italic";
+            if (style.underline) text.append_attribute("style:text-underline-style") = "solid";
+            if (style.strikethrough) text.append_attribute("style:text-line-through-style") = "solid";
             if (style.textColor != 0) text.append_attribute("fo:color") = hexColour(style.textColor).c_str();
         }
         if (style.align != HorizontalAlign::General) {
@@ -400,12 +406,22 @@ private:
             dataStyle != dataStyles_.end()) {
             style.number = dataStyle->second;
         }
-        if (const auto fill = parseHexColour(node.child("style:table-cell-properties").attribute("fo:background-color").value())) {
-            style.fillColor = *fill;
-        }
+        pugi::xml_node cell = node.child("style:table-cell-properties");
+        if (const auto fill = parseHexColour(cell.attribute("fo:background-color").value())) style.fillColor = *fill;
+        style.wrap = std::string(cell.attribute("fo:wrap-option").value()) == "wrap";
         pugi::xml_node text = node.child("style:text-properties");
         style.bold = std::string(text.attribute("fo:font-weight").value()) == "bold";
         style.italic = std::string(text.attribute("fo:font-style").value()) == "italic";
+        style.underline = !std::string(text.attribute("style:text-underline-style").value()).empty() &&
+                          std::string(text.attribute("style:text-underline-style").value()) != "none";
+        style.strikethrough = !std::string(text.attribute("style:text-line-through-style").value()).empty() &&
+                              std::string(text.attribute("style:text-line-through-style").value()) != "none";
+        style.fontFamily = text.attribute("style:font-name").value();
+        const std::string size = text.attribute("fo:font-size").value();
+        if (!size.empty()) {
+            const long points = std::strtol(size.c_str(), nullptr, 10);
+            style.fontSize = static_cast<std::uint16_t>(std::clamp<long>(points, 0, 400));
+        }
         if (const auto color = parseHexColour(text.attribute("fo:color").value())) style.textColor = *color;
         const std::string align = node.child("style:paragraph-properties").attribute("fo:text-align").value();
         if (align == "start" || align == "left") style.align = HorizontalAlign::Left;

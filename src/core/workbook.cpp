@@ -1015,7 +1015,7 @@ Result<void> checkStyleArea(RangeAddress area) {
 }
 
 bool isValidStyle(const CellStyle& style) {
-    return style.number.decimals <= 15 && style.textColor <= 0xFFFFFF &&
+    return style.number.decimals <= 15 && style.textColor <= 0xFFFFFF && style.fontSize <= 400 &&
            (!style.fillColor || *style.fillColor <= 0xFFFFFF);
 }
 
@@ -1040,6 +1040,9 @@ Result<void> Workbook::formatRange(SheetId sheet, RangeAddress area, const Style
         return error(EngineError::Code::OutOfRange, "colour is not 0xRRGGBB");
     }
     if (patch.number && patch.number->decimals > 15) return error(EngineError::Code::OutOfRange, "decimals are above 15");
+    if (patch.fontSize && (*patch.fontSize == 0 || *patch.fontSize > 400)) {
+        return error(EngineError::Code::OutOfRange, "font size is not between 1 and 400");
+    }
     impl_->restyle(sheet, area, [&](StyleId current) {
         return impl_->styles.intern(applyPatch(impl_->styles.get(current), patch));
     });

@@ -151,6 +151,14 @@ after the call; it does not read the engine again to find what changed.
 - Formatting writes a style to each cell of the area, so an area is limited to 1,000,000 cells. Formatting a
   whole column is not supported yet (it needs column-level styles).
 
+### Text properties (F12)
+
+- `CellStyle` gains `fontFamily` (empty: the default font), `fontSize` (points, 0: the default, otherwise 1 to 400),
+  `underline`, `strikethrough` and `wrap`. `StylePatch` gains the matching optional fields.
+- They are saved in the ODS file as `style:font-name`, `fo:font-size`, `style:text-underline-style`,
+  `style:text-line-through-style` and `fo:wrap-option`. The font name is written without a font declaration, so
+  LibreOffice may need the font to be installed.
+
 ## 5a. Clipboard and editing (F10)
 
 - `CellView::input` is the text that re-enters a cell when it is edited: the formula with its leading `=`, or the
@@ -208,6 +216,7 @@ Adopted:
 |---|---|---|
 | 2026-12-15 | Draft created from ADR-0018. | Owner (ADR-0018 validated) |
 | 2026-12-15 | API review rule (section 9) approved. | Owner |
+| 2026-12-15 | F12 (text properties): `CellStyle` and `StylePatch` gain font family, font size, underline, strikethrough and wrap. Saved in ODS. Additive. | Pending owner review (additive) |
 | 2026-12-15 | F12 (find): `Workbook::find`. Additive. Only ASCII case is folded. | Pending owner review (additive) |
 | 2026-12-15 | F8 (formatting): `StylePatch`, `applyPatch`, `Workbook::formatRange`. Additive. Areas are limited to 1,000,000 cells. | Pending owner review (additive) |
 | 2026-12-15 | F10: `CellView::input`, `copy`, `paste`, `pasteText`, `clearRange`, `ClipboardCell`, `ClipboardPayload`. Additive. Paste shifts relative references and keeps `$` parts. | Pending owner review (additive) |

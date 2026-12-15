@@ -2,6 +2,7 @@
 
 #include <cstdint>
 #include <optional>
+#include <string>
 
 namespace tableur {
 
@@ -24,6 +25,11 @@ struct NumberFormat {
 struct CellStyle {
     bool bold = false;
     bool italic = false;
+    bool underline = false;
+    bool strikethrough = false;
+    bool wrap = false;             // wrap text inside the cell
+    std::string fontFamily;        // empty: the application's default font
+    std::uint16_t fontSize = 0;    // points; 0: the default size. Valid values are 0 and 1 to 400.
     std::uint32_t textColor = 0x000000;
     std::optional<std::uint32_t> fillColor;
     HorizontalAlign align = HorizontalAlign::General;
@@ -41,6 +47,11 @@ struct StylePatch {
     bool clearFill = false;  // removes the fill; checked after fillColor
     std::optional<HorizontalAlign> align;
     std::optional<NumberFormat> number;
+    std::optional<bool> underline;
+    std::optional<bool> strikethrough;
+    std::optional<bool> wrap;
+    std::optional<std::string> fontFamily;
+    std::optional<std::uint16_t> fontSize;
 
     friend bool operator==(const StylePatch&, const StylePatch&) = default;
 };
@@ -54,6 +65,11 @@ inline CellStyle applyPatch(CellStyle style, const StylePatch& patch) {
     if (patch.clearFill) style.fillColor.reset();
     if (patch.align) style.align = *patch.align;
     if (patch.number) style.number = *patch.number;
+    if (patch.underline) style.underline = *patch.underline;
+    if (patch.strikethrough) style.strikethrough = *patch.strikethrough;
+    if (patch.wrap) style.wrap = *patch.wrap;
+    if (patch.fontFamily) style.fontFamily = *patch.fontFamily;
+    if (patch.fontSize) style.fontSize = *patch.fontSize;
     return style;
 }
 

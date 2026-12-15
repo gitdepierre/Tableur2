@@ -261,6 +261,26 @@ TEST(Fill, ClearFormatsKeepsTheContents) {
     EXPECT_FALSE(window.session()->workbook()->style(cell.style).bold);
 }
 
+TEST(Format, UnderlineStrikeWrapAndFontApplyToTheSelection) {
+    QuietWindow window;
+    const SheetId sheet = window.session()->workbook()->sheets().front().id;
+    ASSERT_TRUE(window.session()->workbook()->setCell(sheet, CellAddress{0, 0}, "text").ok());
+    window.grid()->setCurrentCell(CellAddress{0, 0});
+    menuItem(window, "F&ormat", "&Underline")->trigger();
+    menuItem(window, "F&ormat", "&Strikethrough")->trigger();
+    menuItem(window, "F&ormat", "&Wrap Text")->trigger();
+    window.setFontFamily("Georgia");
+    window.setFontSize(18);
+    const CellStyle style = window.session()->workbook()->style(
+        window.session()->workbook()->cell(sheet, CellAddress{0, 0}).value().style);
+    EXPECT_TRUE(style.underline);
+    EXPECT_TRUE(style.strikethrough);
+    EXPECT_TRUE(style.wrap);
+    EXPECT_EQ(style.fontFamily, "Georgia");
+    EXPECT_EQ(style.fontSize, 18);
+    EXPECT_EQ(window.failures, 0);
+}
+
 TEST(Window, MinimiseAndZoomAreInTheWindowMenu) {
     QuietWindow window;
     // The Window menu is built when it opens, so open it first.

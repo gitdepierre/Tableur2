@@ -9,6 +9,8 @@ class QAction;
 class QLabel;
 class QLineEdit;
 class QMenu;
+class QFontComboBox;
+class QComboBox;
 class QTabBar;
 class QToolBar;
 class QWidget;
@@ -73,6 +75,8 @@ public:
     void fillDown();
     void fillRight();
     void clearFormats();
+    void setFontFamily(const QString& family);
+    void setFontSize(int points);
     // Sets the text Find Next searches for, without asking (used by tests).
     void setFindTextForTest(const QString& text) { findText_ = text; }
     // Go to cell (FR-P06): selects a cell or range written in A1 notation.
@@ -118,6 +122,8 @@ private:
     QAction* statusBarAction_ = nullptr;
     QLabel* selectionSummary_ = nullptr;
     QString findText_;
+    QFontComboBox* fontFamilyBox_ = nullptr;
+    QComboBox* fontSizeBox_ = nullptr;
 };
 
 }  // namespace tableur::ui

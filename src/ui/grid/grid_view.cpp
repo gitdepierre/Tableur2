@@ -267,12 +267,18 @@ void GridView::paintCells(QPainter& painter, int firstColumn, int lastColumn, in
             const std::string& shown = showFormulas_ && !cell.formula.empty() ? cell.formula : cell.text;
             if (shown.empty()) continue;
             QFont font = painter.font();
+            if (!style.fontFamily.empty()) font.setFamily(QString::fromStdString(style.fontFamily));
+            if (style.fontSize != 0) font.setPointSize(style.fontSize);
             font.setBold(style.bold);
             font.setItalic(style.italic);
+            font.setUnderline(style.underline);
+            font.setStrikeOut(style.strikethrough);
             painter.setFont(font);
             painter.setPen(colourOf(style.textColor));
             const Qt::Alignment align = alignmentFor(style, cell.kind) | Qt::AlignVCenter;
-            painter.drawText(screen.adjusted(kTextMargin, 0, -kTextMargin, 0), align | Qt::TextSingleLine,
+            // Wrapped text is clipped to the cell; the row height is fixed, so only the first lines show.
+            const Qt::TextFlag layout = style.wrap ? Qt::TextWordWrap : Qt::TextSingleLine;
+            painter.drawText(screen.adjusted(kTextMargin, 0, -kTextMargin, 0), align | layout,
                              QString::fromStdString(shown));
             painter.setPen(kGridLine);
         }

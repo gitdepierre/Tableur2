@@ -6,7 +6,9 @@
 #include <QDialog>
 #include <QCloseEvent>
 #include <QEvent>
+#include <QComboBox>
 #include <QFileDialog>
+#include <QFontComboBox>
 #include <QFileInfo>
 #include <QHBoxLayout>
 #include <QKeyEvent>
@@ -164,6 +166,21 @@ MainWindow::MainWindow(QWidget* parent)
     QAction* boldAction = addCommand(format, tr("&Bold"), QKeySequence(Qt::CTRL | Qt::Key_B), [this] { toggleBold(); });
     QAction* italicAction =
         addCommand(format, tr("&Italic"), QKeySequence(Qt::CTRL | Qt::Key_I), [this] { toggleItalic(); });
+    QAction* underlineAction = addCommand(format, tr("&Underline"), QKeySequence(Qt::CTRL | Qt::Key_U), [this] {
+        StylePatch patch;
+        patch.underline = !activeStyle().underline;
+        formatSelection(patch);
+    });
+    addCommand(format, tr("&Strikethrough"), QKeySequence(), [this] {
+        StylePatch patch;
+        patch.strikethrough = !activeStyle().strikethrough;
+        formatSelection(patch);
+    });
+    addCommand(format, tr("&Wrap Text"), QKeySequence(), [this] {
+        StylePatch patch;
+        patch.wrap = !activeStyle().wrap;
+        formatSelection(patch);
+    });
     format->addSeparator();
     QAction* alignLeft = addCommand(format, tr("Align &Left"), QKeySequence(), [this] {
         StylePatch patch;
@@ -745,6 +762,19 @@ void MainWindow::fillRight() {
         }
     }
     grid_->selectRange(area);
+}
+
+void MainWindow::setFontFamily(const QString& family) {
+    StylePatch patch;
+    patch.fontFamily = family.toStdString();
+    formatSelection(patch);
+}
+
+void MainWindow::setFontSize(int points) {
+    if (points < 1 || points > 400) return;
+    StylePatch patch;
+    patch.fontSize = static_cast<std::uint16_t>(points);
+    formatSelection(patch);
 }
 
 // Clear Formats keeps the cells' contents and removes their style, in one undo step.

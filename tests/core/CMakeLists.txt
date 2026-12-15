@@ -14,6 +14,7 @@ add_executable(tableur_core_tests
     workbook_contract_test.cpp
     clipboard_test.cpp
     find_test.cpp
+    text_style_test.cpp
 )
 
 target_link_libraries(tableur_core_tests PRIVATE tableur_core GTest::gtest_main)
