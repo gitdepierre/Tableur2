@@ -48,6 +48,7 @@ struct DocumentProperties {
 };
 
 struct DocumentRecord {
+    bool newerVersion = false;  // written by a newer ODF version than Tableur writes (FR-F13)
     DocumentProperties properties;
     std::vector<CellStyle> styles;  // styles[0] is the default style
     std::vector<SheetRecord> sheets;

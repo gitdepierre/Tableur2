@@ -114,8 +114,11 @@ public:
     static Result<Workbook> create();
 
     // Opens an ODS file (FR-F02). Formulas are recalculated on open (ADR-0010). Returns CorruptFile,
-    // UnsupportedVersion (FR-F13) or IoFailed. Parts Tableur does not understand are kept (ADR-0011).
+    // IoFailed. A newer version is opened read-only instead of refused (FR-F13). Parts Tableur does not understand are kept (ADR-0011).
     static Result<Workbook> open(const std::filesystem::path& file);
+    // True when the file was written by a newer ODF version (FR-F13). Every change and save then fails with ReadOnly.
+    // Exports and reading still work.
+    bool isReadOnly() const;
 
     ~Workbook();
     Workbook(Workbook&&) noexcept;

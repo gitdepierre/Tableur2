@@ -176,7 +176,12 @@ TEST(OdsOpen, NewerOdfVersionIsRefused) {
         }
     }
     ASSERT_TRUE(io::writeZip(folder.file("newer.ods"), package).ok());
-    EXPECT_EQ(Workbook::open(folder.file("newer.ods")).error().code, EngineError::Code::UnsupportedVersion);
+    // A newer file opens read-only: it can be read and exported, but not changed or saved (FR-F13).
+    Workbook book = Workbook::open(folder.file("newer.ods")).value();
+    EXPECT_TRUE(book.isReadOnly());
+    EXPECT_EQ(book.setCell(book.sheets().front().id, CellAddress{0, 0}, "x").error().code, EngineError::Code::ReadOnly);
+    EXPECT_EQ(book.save(folder.file("copy.ods")).error().code, EngineError::Code::ReadOnly);
+    EXPECT_TRUE(book.exportCsv(book.sheets().front().id, folder.file("copy.csv")).ok());
 }
 
 TEST(OdsPreservation, UnknownPartsAreWrittenBackOnSave) {

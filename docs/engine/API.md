@@ -218,6 +218,11 @@ after the call; it does not read the engine again to find what changed.
   Date format. Dates before 1900 and other patterns stay text.
 - `dates::parseIsoDate` and `dates::formatIsoDate` are the conversions. Serials count days from 1899-12-30.
 
+### Read-only files (F12, FR-F13)
+
+- A file written by a newer ODF version opens read-only. `isReadOnly()` reports it. Every change, undo, redo, import and
+  `save` fails with `EngineError::Code::ReadOnly`. Reading, exports and `saveRecoveryCopy` still work.
+
 ## 5a. Clipboard and editing (F10)
 
 - `CellView::input` is the text that re-enters a cell when it is edited: the formula with its leading `=`, or the
@@ -275,6 +280,7 @@ Adopted:
 |---|---|---|
 | 2026-12-15 | Draft created from ADR-0018. | Owner (ADR-0018 validated) |
 | 2026-12-15 | API review rule (section 9) approved. | Owner |
+| 2026-12-15 | F12 (read-only newer files): `isReadOnly`, `EngineError::Code::ReadOnly`; `open` no longer refuses newer files. Behaviour change for newer files only. | Pending owner review (behaviour change) |
 | 2026-12-15 | F12 (regex find, flat ODS): `FindOptions::regex`, `exportFlatOds`. Additive. | Pending owner review (additive) |
 | 2026-12-15 | F12 (dates): `NumberFormatKind::Date`, typed ISO dates stored as serials, `dates::parseIsoDate`, `dates::formatIsoDate`. Additive. | Pending owner review (additive) |
 | 2026-12-15 | F12 (document properties): `DocumentProperties`, `properties`, `setProperties`. Saved in meta.xml. Additive. | Pending owner review (additive) |

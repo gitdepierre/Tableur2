@@ -90,6 +90,8 @@ QString describe(const EngineError& error) {
             return QObject::tr("The file is damaged and cannot be opened.");
         case EngineError::Code::UnsupportedVersion:
             return QObject::tr("The file was made by a newer version of this application.");
+        case EngineError::Code::ReadOnly:
+            return QObject::tr("This file is read-only. It was made by a newer version of this application.");
         case EngineError::Code::NameInUse:
             return QObject::tr("A sheet with this name already exists.");
         case EngineError::Code::InvalidName:
@@ -571,6 +573,10 @@ void MainWindow::openPath(const QString& file) {
         target->reportError(tr("Open %1").arg(file), opened.error());
         if (target != this) target->close();
         return;
+    }
+    // A file from a newer version opens read-only, and the window says so (FR-F13).
+    if (target->session_->workbook() && target->session_->workbook()->isReadOnly()) {
+        target->statusBar()->showMessage(tr("Read-only: this file was made by a newer version of this application."));
     }
     rememberRecentFile(file);
 }

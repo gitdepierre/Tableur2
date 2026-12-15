@@ -777,11 +777,11 @@ Result<DocumentRecord> readOds(const std::filesystem::path& file) {
     }
     pugi::xml_node root = content.child("office:document-content");
     if (!root) return corrupt("the content of the file is damaged");
-    if (isNewerThanSupported(root.attribute("office:version").value())) {
-        return EngineError{EngineError::Code::UnsupportedVersion, "the file was written with a newer ODF version"};
-    }
+    // A newer file is read as far as possible; the workbook then opens read-only (FR-F13).
+    const bool newer = isNewerThanSupported(root.attribute("office:version").value());
 
     DocumentRecord document;
+    document.newerVersion = newer;
     if (metaEntry) document.properties = readMetaXml(metaEntry->data);
     document.styles.push_back(CellStyle{});
     StyleTable styles(root.child("office:automatic-styles"), document.styles);

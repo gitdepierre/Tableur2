@@ -64,7 +64,7 @@ Still open. Items marked *engine* need new engine API first.
 | Edit | Delete as a command separate from Clear Contents (FR-U03). Paste Special transposed (FR-E06). | Paste Special values, formulas and formats, and find and replace with match case and whole cell, are done. Fill and sizes over a range are one undo step per row or column. |
 | Export and print | Page headers and footers, and print options other than the system dialog. | PDF, HTML, Markdown and Flat ODS are done. Print and Page Setup are done, one sheet at a time for text exports; the flat ODS export covers the whole workbook. |
 | Input | Times, and locale-aware number input (FR-E01). | Dates are done: typed yyyy-mm-dd dates are stored as day serials, and Format > Date shows them. Other date patterns are not read. |
-| Files | Warning for a newer or partly supported file (FR-F13, FR-F14). | |
+| Files | Warning that lists the content skipped from a LibreOffice file (FR-F14). Unknown parts are kept, but nothing is listed yet. | A newer file opens read-only with a message (FR-F13). |
 | Formulas | The full core function set (FR-M05) is not confirmed in the UI. | Check |
 | Checks | Flow 2 (LibreOffice) and the `v0.1.0` tag. Font names are not declared in the ODS file, so LibreOffice may substitute them. | |
 
@@ -72,6 +72,7 @@ Still open. Items marked *engine* need new engine API first.
 
 | Date | Change |
 |---|---|
+| 2026-12-15 | F12 progress: newer files open read-only (FR-F13).
 | 2026-12-15 | F12 progress: regular expressions in find and replace; flat ODS export.
 | 2026-12-15 | F12 progress: Preferences for backup count and recovery interval.
 | 2026-12-15 | F12 progress: dates (typed yyyy-mm-dd input and Date format).

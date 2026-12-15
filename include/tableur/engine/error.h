@@ -24,7 +24,8 @@ struct EngineError {
         NothingToRedo,
         IoFailed,
         CorruptFile,
-        UnsupportedVersion
+        UnsupportedVersion,
+        ReadOnly  // the workbook was opened read-only, so it cannot change or be saved (FR-F13)
     };
 
     Code code;

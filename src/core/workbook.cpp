@@ -202,6 +202,13 @@ struct Workbook::Impl : formula::Resolver {
     std::vector<SheetEntry> sheets;
     std::uint32_t nextSheetId = 1;
     io::DocumentProperties documentProperties;
+    bool readOnly = false;  // a newer file opened for reading only (FR-F13)
+
+    // Every change calls this first, so a read-only workbook refuses all writes in one place.
+    Result<void> checkWritable() const {
+        if (readOnly) return error(EngineError::Code::ReadOnly, "the workbook is read-only");
+        return {};
+    }
     std::map<std::string, io::PreservedPart> preserved;  // package parts kept for the next save
     StylePool styles;
     std::uint64_t revision = 0;       // counts delivered commands
@@ -548,6 +555,10 @@ struct Workbook::Impl : formula::Resolver {
     }
 };
 
+bool Workbook::isReadOnly() const {
+    return impl_->readOnly;
+}
+
 Result<Workbook> Workbook::open(const std::filesystem::path& file) {
     auto read = io::readOds(file);
     if (!read) return read.error();
@@ -586,6 +597,7 @@ Result<Workbook> Workbook::open(const std::filesystem::path& file) {
         impl->sheets.push_back(std::move(entry));
     }
     impl->documentProperties = document.properties;
+    impl->readOnly = document.newerVersion;
     impl->recalculate();
     impl->changes = ChangeSet{};  // opening is not a change
     return Workbook(std::move(impl));
@@ -603,6 +615,7 @@ Workbook::Workbook(Workbook&&) noexcept = default;
 Workbook& Workbook::operator=(Workbook&&) noexcept = default;
 
 Result<SheetId> Workbook::addSheet(std::string name) {
+    if (auto writable = impl_->checkWritable(); !writable) return writable.error();
     if (auto ok = impl_->checkName(name, SheetId{0}); !ok) return ok.error();
     impl_->record(false);
     const SheetId id{impl_->nextSheetId++};
@@ -615,6 +628,7 @@ Result<SheetId> Workbook::addSheet(std::string name) {
 }
 
 Result<void> Workbook::renameSheet(SheetId sheet, std::string name) {
+    if (auto writable = impl_->checkWritable(); !writable) return writable.error();
     if (!impl_->findSheet(sheet)) return error(EngineError::Code::NoSuchSheet, "no sheet with this id");
     if (auto ok = impl_->checkName(name, sheet); !ok) return ok.error();
     impl_->record(false);
@@ -627,6 +641,7 @@ Result<void> Workbook::renameSheet(SheetId sheet, std::string name) {
 }
 
 Result<void> Workbook::removeSheet(SheetId sheet) {
+    if (auto writable = impl_->checkWritable(); !writable) return writable.error();
     if (!impl_->findSheet(sheet)) return error(EngineError::Code::NoSuchSheet, "no sheet with this id");
     if (impl_->sheets.size() == 1) return error(EngineError::Code::LastSheet, "a workbook keeps at least one sheet");
     impl_->record(false);
@@ -640,6 +655,7 @@ Result<void> Workbook::removeSheet(SheetId sheet) {
 }
 
 Result<void> Workbook::moveSheet(SheetId sheet, std::size_t index) {
+    if (auto writable = impl_->checkWritable(); !writable) return writable.error();
     if (!impl_->findSheet(sheet)) return error(EngineError::Code::NoSuchSheet, "no sheet with this id");
     if (index >= impl_->sheets.size()) return error(EngineError::Code::OutOfRange, "sheet position is out of range");
     const auto from = std::find_if(impl_->sheets.begin(), impl_->sheets.end(), [&](const Impl::SheetEntry& s) { return s.id == sheet; });
@@ -654,6 +670,7 @@ Result<void> Workbook::moveSheet(SheetId sheet, std::size_t index) {
 }
 
 Result<SheetId> Workbook::duplicateSheet(SheetId sheet) {
+    if (auto writable = impl_->checkWritable(); !writable) return writable.error();
     const Impl::SheetEntry* source = impl_->findSheet(sheet);
     if (!source) return error(EngineError::Code::NoSuchSheet, "no sheet with this id");
     // The first free name in the series "Name (2)", "Name (3)", ...
@@ -677,6 +694,7 @@ Result<SheetId> Workbook::duplicateSheet(SheetId sheet) {
 }
 
 Result<void> Workbook::setSheetHidden(SheetId sheet, bool hidden) {
+    if (auto writable = impl_->checkWritable(); !writable) return writable.error();
     Impl::SheetEntry* entry = impl_->findSheet(sheet);
     if (!entry) return error(EngineError::Code::NoSuchSheet, "no sheet with this id");
     if (entry->hidden == hidden) return {};
@@ -698,6 +716,7 @@ Workbook::DocumentProperties Workbook::properties() const {
 }
 
 Result<void> Workbook::setProperties(DocumentProperties properties) {
+    if (auto writable = impl_->checkWritable(); !writable) return writable.error();
     if (properties.title.size() > 1000 || properties.author.size() > 1000 || properties.description.size() > 10000) {
         return error(EngineError::Code::OutOfRange, "a document property is too long");
     }
@@ -718,6 +737,7 @@ std::vector<SheetInfo> Workbook::sheets() const {
 }
 
 Result<void> Workbook::setCell(SheetId sheet, CellAddress at, std::string input) {
+    if (auto writable = impl_->checkWritable(); !writable) return writable.error();
     if (!impl_->findSheet(sheet)) return error(EngineError::Code::NoSuchSheet, "no sheet with this id");
     if (!at.isValid()) return error(EngineError::Code::OutOfRange, "cell is outside the sheet limits");
 
@@ -777,6 +797,7 @@ Result<void> Workbook::paste(SheetId sheet, CellAddress at, const ClipboardPaylo
 }
 
 Result<void> Workbook::pasteSpecial(SheetId sheet, CellAddress at, const ClipboardPayload& payload, PasteMode mode) {
+    if (auto writable = impl_->checkWritable(); !writable) return writable.error();
     if (!impl_->findSheet(sheet)) return error(EngineError::Code::NoSuchSheet, "no sheet with this id");
     if (!at.isValid()) return error(EngineError::Code::OutOfRange, "cell is outside the sheet limits");
     if (payload.rows == 0 || payload.columns == 0 ||
@@ -820,6 +841,7 @@ Result<void> Workbook::pasteSpecial(SheetId sheet, CellAddress at, const Clipboa
 }
 
 Result<void> Workbook::pasteText(SheetId sheet, CellAddress at, const std::string& text) {
+    if (auto writable = impl_->checkWritable(); !writable) return writable.error();
     if (!impl_->findSheet(sheet)) return error(EngineError::Code::NoSuchSheet, "no sheet with this id");
     if (!at.isValid()) return error(EngineError::Code::OutOfRange, "cell is outside the sheet limits");
     CsvOptions tabs;
@@ -852,6 +874,7 @@ Result<void> Workbook::pasteText(SheetId sheet, CellAddress at, const std::strin
 }
 
 Result<void> Workbook::clearRange(SheetId sheet, RangeAddress area) {
+    if (auto writable = impl_->checkWritable(); !writable) return writable.error();
     const Impl::SheetEntry* entry = impl_->findSheet(sheet);
     if (!entry) return error(EngineError::Code::NoSuchSheet, "no sheet with this id");
     if (!area.isValid() || area.last.row < area.first.row || area.last.column < area.first.column) {
@@ -874,24 +897,29 @@ Result<void> Workbook::clearRange(SheetId sheet, RangeAddress area) {
 // ---- Rows and columns -----------------------------------------------------------------------
 
 Result<void> Workbook::insertRows(SheetId sheet, std::uint32_t at, std::uint32_t count) {
+    if (auto writable = impl_->checkWritable(); !writable) return writable.error();
     return impl_->applyShift(sheet, Shift{true, true, at, count});
 }
 
 Result<void> Workbook::deleteRows(SheetId sheet, std::uint32_t at, std::uint32_t count) {
+    if (auto writable = impl_->checkWritable(); !writable) return writable.error();
     return impl_->applyShift(sheet, Shift{true, false, at, count});
 }
 
 Result<void> Workbook::insertColumns(SheetId sheet, std::uint16_t at, std::uint16_t count) {
+    if (auto writable = impl_->checkWritable(); !writable) return writable.error();
     return impl_->applyShift(sheet, Shift{false, true, at, count});
 }
 
 Result<void> Workbook::deleteColumns(SheetId sheet, std::uint16_t at, std::uint16_t count) {
+    if (auto writable = impl_->checkWritable(); !writable) return writable.error();
     return impl_->applyShift(sheet, Shift{false, false, at, count});
 }
 
 // ---- Undo and redo --------------------------------------------------------------------------
 
 Result<void> Workbook::undo() {
+    if (auto writable = impl_->checkWritable(); !writable) return writable.error();
     if (impl_->undoStack.empty()) return error(EngineError::Code::NothingToUndo, "nothing to undo");
     Impl::Snapshot target = std::move(impl_->undoStack.back());
     impl_->undoStack.pop_back();
@@ -900,6 +928,7 @@ Result<void> Workbook::undo() {
 }
 
 Result<void> Workbook::redo() {
+    if (auto writable = impl_->checkWritable(); !writable) return writable.error();
     if (impl_->redoStack.empty()) return error(EngineError::Code::NothingToRedo, "nothing to redo");
     Impl::Snapshot target = std::move(impl_->redoStack.back());
     impl_->redoStack.pop_back();
@@ -942,6 +971,7 @@ Result<std::string> readBytes(const std::filesystem::path& file) {
 }  // namespace
 
 Result<SheetId> Workbook::importCsv(const std::filesystem::path& file, const CsvOptions& options) {
+    if (auto writable = impl_->checkWritable(); !writable) return writable.error();
     auto bytes = readBytes(file);
     if (!bytes) return bytes.error();
     const std::string text = io::decodeText(bytes.value(), options.encoding);
@@ -1082,6 +1112,7 @@ Result<void> Workbook::exportCsv(SheetId sheet, const std::filesystem::path& fil
 // ---- Saving ---------------------------------------------------------------------------------
 
 Result<void> Workbook::save(const std::filesystem::path& file) {
+    if (auto writable = impl_->checkWritable(); !writable) return writable.error();
     if (auto written = impl_->writeTo(file); !written) return written.error();
     impl_->savedRevision = impl_->revision;
     return {};
@@ -1126,6 +1157,7 @@ std::string asciiLower(std::string_view text) {
 
 Result<std::size_t> Workbook::replaceWithRegex(SheetId sheet, std::string_view search, std::string_view replacement,
                                                FindOptions options) {
+    if (auto writable = impl_->checkWritable(); !writable) return writable.error();
     const Impl::SheetEntry* entry = impl_->findSheet(sheet);
     if (!entry) return error(EngineError::Code::NoSuchSheet, "no sheet with this id");
     std::regex pattern;
@@ -1163,6 +1195,7 @@ Result<std::size_t> Workbook::replaceWithRegex(SheetId sheet, std::string_view s
 }
 
 Result<std::size_t> Workbook::replaceAll(SheetId sheet, std::string_view search, std::string_view replacement, FindOptions options) {
+    if (auto writable = impl_->checkWritable(); !writable) return writable.error();
     const Impl::SheetEntry* entry = impl_->findSheet(sheet);
     if (!entry) return error(EngineError::Code::NoSuchSheet, "no sheet with this id");
     if (search.empty()) return std::size_t{0};
@@ -1230,6 +1263,7 @@ Result<std::optional<CellAddress>> Workbook::find(SheetId sheet, std::string_vie
 }
 
 Result<void> Workbook::setColumnWidth(SheetId sheet, std::uint16_t column, std::uint32_t width) {
+    if (auto writable = impl_->checkWritable(); !writable) return writable.error();
     if (!impl_->findSheet(sheet)) return error(EngineError::Code::NoSuchSheet, "no sheet with this id");
     if (column >= kMaxColumns) return error(EngineError::Code::OutOfRange, "column is outside the sheet limits");
     if (width != 0 && (width < kMinColumnWidth || width > kMaxColumnWidth)) {
@@ -1248,6 +1282,7 @@ Result<void> Workbook::setColumnWidth(SheetId sheet, std::uint16_t column, std::
 }
 
 Result<void> Workbook::setRowHeight(SheetId sheet, std::uint32_t row, std::uint32_t height) {
+    if (auto writable = impl_->checkWritable(); !writable) return writable.error();
     if (!impl_->findSheet(sheet)) return error(EngineError::Code::NoSuchSheet, "no sheet with this id");
     if (row >= kMaxRows) return error(EngineError::Code::OutOfRange, "row is outside the sheet limits");
     if (height != 0 && (height < kMinRowHeight || height > kMaxRowHeight)) {
@@ -1282,6 +1317,7 @@ Result<std::vector<AxisSize>> Workbook::rowHeights(SheetId sheet) const {
 }
 
 Result<void> Workbook::setColumnHidden(SheetId sheet, std::uint16_t column, bool hidden) {
+    if (auto writable = impl_->checkWritable(); !writable) return writable.error();
     if (!impl_->findSheet(sheet)) return error(EngineError::Code::NoSuchSheet, "no sheet with this id");
     if (column >= kMaxColumns) return error(EngineError::Code::OutOfRange, "column is outside the sheet limits");
     impl_->record(false);
@@ -1297,6 +1333,7 @@ Result<void> Workbook::setColumnHidden(SheetId sheet, std::uint16_t column, bool
 }
 
 Result<void> Workbook::setRowHidden(SheetId sheet, std::uint32_t row, bool hidden) {
+    if (auto writable = impl_->checkWritable(); !writable) return writable.error();
     if (!impl_->findSheet(sheet)) return error(EngineError::Code::NoSuchSheet, "no sheet with this id");
     if (row >= kMaxRows) return error(EngineError::Code::OutOfRange, "row is outside the sheet limits");
     impl_->record(false);
@@ -1400,6 +1437,7 @@ bool isValidStyle(const CellStyle& style) {
 }  // namespace
 
 Result<void> Workbook::setStyle(SheetId sheet, RangeAddress area, const CellStyle& style) {
+    if (auto writable = impl_->checkWritable(); !writable) return writable.error();
     if (!impl_->findSheet(sheet)) return error(EngineError::Code::NoSuchSheet, "no sheet with this id");
     if (auto ok = checkStyleArea(area); !ok) return ok.error();
     if (!isValidStyle(style)) return error(EngineError::Code::OutOfRange, "style value is out of range");
@@ -1409,6 +1447,7 @@ Result<void> Workbook::setStyle(SheetId sheet, RangeAddress area, const CellStyl
 }
 
 Result<void> Workbook::formatRange(SheetId sheet, RangeAddress area, const StylePatch& patch) {
+    if (auto writable = impl_->checkWritable(); !writable) return writable.error();
     if (!impl_->findSheet(sheet)) return error(EngineError::Code::NoSuchSheet, "no sheet with this id");
     if (auto ok = checkStyleArea(area); !ok) return ok.error();
     if (patch.fillColor && *patch.fillColor > 0xFFFFFF) {
