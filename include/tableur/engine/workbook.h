@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <string>
 #include <vector>
@@ -23,6 +24,21 @@ struct SheetInfo {
     std::string name;
     bool hidden = false;
 };
+
+// What one successful command changed. Cells changed by recalculation are included.
+struct ChangeSet {
+    std::vector<RangeAddress> cellsChanged;
+    std::vector<SheetId> sheetsChanged;  // sheets added, renamed, removed or reordered
+    bool structureChanged = false;       // rows or columns inserted or deleted (F5)
+};
+
+struct ListenerId {
+    std::uint32_t value = 0;
+
+    friend bool operator==(const ListenerId&, const ListenerId&) = default;
+};
+
+using ChangeListener = std::function<void(const ChangeSet&)>;
 
 // The only entry point of the engine (ADR-0018). Commands are plain calls. Results are copies.
 // A workbook is move-only and is not thread-safe: all calls come from one thread.
@@ -51,6 +67,11 @@ public:
     Result<CellView> cell(SheetId sheet, CellAddress at) const;
     // Row-major copy of every cell in the area.
     Result<std::vector<CellView>> range(SheetId sheet, RangeAddress area) const;
+
+    // Change notifications. After each successful command, each listener receives one ChangeSet
+    // before the call returns. The listener runs on the calling thread.
+    ListenerId addChangeListener(ChangeListener listener);
+    void removeChangeListener(ListenerId id);
 
 private:
     struct Impl;

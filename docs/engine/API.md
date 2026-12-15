@@ -174,5 +174,6 @@ Adopted:
 |---|---|---|
 | 2026-12-15 | Draft created from ADR-0018. | Owner (ADR-0018 validated) |
 | 2026-12-15 | API review rule (section 9) approved. | Owner |
+| 2026-12-15 | F4: `ChangeSet`, `ListenerId` and `ChangeListener` added; `addChangeListener` and `removeChangeListener` implemented. One `ChangeSet` is delivered per successful command. Recalculation is incremental: only formulas that depend on a changed cell are recomputed. Additive. | Pending owner review (additive) |
 | 2026-12-15 | F3: formulas accepted by `setCell` (A1 syntax, parsed and stored as an AST). `CellView::formula` is filled with the A1 text. Formula cells recalculate after each command. `#CIRC!` on cycles. Core function set FR-M05. Behaviour change only: no signature changed. | Pending owner review |
 | 2026-12-15 | F2: `Workbook` facade implemented (sections 2 and 3, sheets and cells). `EngineError::Code` gains `InvalidName` and `LastSheet` (additive). `SheetId`, `SheetInfo` and `Workbook::range` added. Formulas are rejected with `InvalidFormula` until F3. | Pending owner review (additive) |

@@ -1,6 +1,8 @@
 // Contract tests for the Workbook facade (ADR-0018). They use only the public API.
 #include "tableur/engine/workbook.h"
 
+#include <algorithm>
+
 #include <gtest/gtest.h>
 
 namespace tableur {
@@ -216,6 +218,65 @@ TEST(WorkbookMove, MovedWorkbookKeepsItsContent) {
     ASSERT_TRUE(book.setCell(sheet, CellAddress{0, 0}, "9").ok());
     Workbook moved = std::move(book);
     EXPECT_EQ(moved.cell(sheet, CellAddress{0, 0}).value().text, "9");
+}
+
+TEST(WorkbookChanges, ListenerReceivesOneChangeSetPerCommand) {
+    Workbook book = makeWorkbook();
+    const SheetId sheet = firstSheet(book);
+    int deliveries = 0;
+    ChangeSet last;
+    book.addChangeListener([&](const ChangeSet& changes) {
+        ++deliveries;
+        last = changes;
+    });
+    ASSERT_TRUE(book.setCell(sheet, CellAddress{0, 0}, "1").ok());
+    EXPECT_EQ(deliveries, 1);
+    ASSERT_EQ(last.cellsChanged.size(), 1u);
+    EXPECT_EQ(last.cellsChanged[0].first, (CellAddress{0, 0}));
+}
+
+TEST(WorkbookChanges, DependentsAreRecalculatedAndReported) {
+    Workbook book = makeWorkbook();
+    const SheetId sheet = firstSheet(book);
+    ASSERT_TRUE(book.setCell(sheet, CellAddress{0, 0}, "2").ok());   // A1
+    ASSERT_TRUE(book.setCell(sheet, CellAddress{1, 0}, "=A1*10").ok());  // A2 depends on A1
+    ASSERT_TRUE(book.setCell(sheet, CellAddress{5, 5}, "=3+3").ok());    // F6 is unrelated
+
+    ChangeSet last;
+    book.addChangeListener([&](const ChangeSet& changes) { last = changes; });
+    ASSERT_TRUE(book.setCell(sheet, CellAddress{0, 0}, "4").ok());
+
+    EXPECT_EQ(book.cell(sheet, CellAddress{1, 0}).value().text, "40");
+    EXPECT_EQ(book.cell(sheet, CellAddress{5, 5}).value().text, "6");
+
+    bool sawDependent = false;
+    bool sawUnrelated = false;
+    for (const RangeAddress& area : last.cellsChanged) {
+        if (area.first == CellAddress{1, 0}) sawDependent = true;
+        if (area.first == CellAddress{5, 5}) sawUnrelated = true;
+    }
+    EXPECT_TRUE(sawDependent);
+    EXPECT_FALSE(sawUnrelated);
+}
+
+TEST(WorkbookChanges, RemovedListenerIsNotCalled) {
+    Workbook book = makeWorkbook();
+    const SheetId sheet = firstSheet(book);
+    int calls = 0;
+    const ListenerId id = book.addChangeListener([&](const ChangeSet&) { ++calls; });
+    book.removeChangeListener(id);
+    ASSERT_TRUE(book.setCell(sheet, CellAddress{0, 0}, "1").ok());
+    EXPECT_EQ(calls, 0);
+}
+
+TEST(WorkbookChanges, SheetCommandsReportSheetIds) {
+    Workbook book = makeWorkbook();
+    std::vector<SheetId> seen;
+    book.addChangeListener([&](const ChangeSet& changes) {
+        seen.insert(seen.end(), changes.sheetsChanged.begin(), changes.sheetsChanged.end());
+    });
+    const SheetId added = book.addSheet("Extra").value();
+    EXPECT_NE(std::find(seen.begin(), seen.end(), added), seen.end());
 }
 
 }  // namespace

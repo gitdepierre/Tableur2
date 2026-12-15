@@ -39,6 +39,11 @@ EngineError error(EngineError::Code code, const char* message) {
     return EngineError{code, message};
 }
 
+bool contains(const RangeAddress& area, CellAddress at) {
+    return at.row >= area.first.row && at.row <= area.last.row && at.column >= area.first.column &&
+           at.column <= area.last.column;
+}
+
 }  // namespace
 
 // The workbook's state. It is also the resolver that formulas read cells through.
@@ -49,9 +54,16 @@ struct Workbook::Impl : formula::Resolver {
         Sheet cells;
     };
 
+    struct Location {
+        SheetId sheet;
+        CellAddress at;
+    };
+
     std::vector<SheetEntry> sheets;
     std::uint32_t nextSheetId = 1;
-    std::uint32_t calcPass = 0;
+    std::vector<std::pair<ListenerId, ChangeListener>> listeners;
+    std::uint32_t nextListenerId = 1;
+    ChangeSet changes;  // collected while one command runs, then delivered
 
     SheetEntry* findSheet(SheetId id) {
         const auto it = std::find_if(sheets.begin(), sheets.end(), [&](const SheetEntry& s) { return s.id == id; });
@@ -88,34 +100,86 @@ struct Workbook::Impl : formula::Resolver {
         return std::nullopt;
     }
 
-    // Returns the value of a cell. A formula is computed the first time it is needed in a pass.
-    // A cell that is already being computed is in a cycle, which gives #CIRC! (ADR-0010).
+    // Returns the value of a cell. A formula that is up to date returns its stored value. A dirty
+    // formula is computed now. A cell that is already being computed is in a cycle: #CIRC! (ADR-0010).
     CellValue valueAt(SheetId sheet, CellAddress at) override {
         SheetEntry* entry = findSheet(sheet);
         if (!entry) return CellValue::error(ErrorValue::Ref);
         StoredCell* cell = entry->cells.find(at);
         if (!cell) return CellValue{};
-        if (!cell->formula) return cell->value;
-        if (cell->calcPass == calcPass) return cell->value;
+        if (!cell->formula || !cell->dirty) return cell->value;
         if (cell->calcBusy) return CellValue::error(ErrorValue::Circ);
 
         cell->calcBusy = true;
         formula::Evaluator evaluator(*this, sheet);
         CellValue result = evaluator.scalar(*cell->formula);
         cell->calcBusy = false;
+        cell->dirty = false;
+        if (result != cell->value) {
+            changes.cellsChanged.push_back(RangeAddress{at, at});
+        }
         cell->value = result;
-        cell->calcPass = calcPass;
         return result;
     }
 
-    // Computes every formula. Called after each command. F4 replaces this with incremental updates.
-    void recalculateAll() {
-        ++calcPass;
+    // Change propagation ----------------------------------------------------------------------
+
+    // Whether a formula cell's references cover a location.
+    bool readsLocation(const SheetEntry& owner, const StoredCell& cell, Location where) {
+        for (const formula::Reference& ref : cell.references) {
+            SheetId target = owner.id;
+            if (!ref.sheet.empty()) {
+                const auto found = sheetNamed(ref.sheet);
+                if (!found) continue;
+                target = *found;
+            }
+            if (target == where.sheet && contains(ref.area(), where.at)) return true;
+        }
+        return false;
+    }
+
+    // Marks every formula that depends, directly or through other formulas, on a changed location.
+    void markDependents(std::vector<Location> pending) {
+        while (!pending.empty()) {
+            const Location changed = pending.back();
+            pending.pop_back();
+            for (SheetEntry& entry : sheets) {
+                entry.cells.forEach([&](CellAddress at, StoredCell& cell) {
+                    if (!cell.formula || cell.dirty) return;
+                    if (readsLocation(entry, cell, changed)) {
+                        cell.dirty = true;
+                        pending.push_back(Location{entry.id, at});
+                    }
+                });
+            }
+        }
+    }
+
+    // Marks every formula dirty. Used when sheet names change, because references resolve by name.
+    void markAllFormulasDirty() {
+        for (SheetEntry& entry : sheets) {
+            entry.cells.forEach([](CellAddress, StoredCell& cell) {
+                if (cell.formula) cell.dirty = true;
+            });
+        }
+    }
+
+    // Recomputes every dirty formula. Clean formulas are not touched.
+    void recalculate() {
         for (SheetEntry& entry : sheets) {
             const SheetId id = entry.id;
             entry.cells.forEach([&](CellAddress at, StoredCell& cell) {
-                if (cell.formula) valueAt(id, at);
+                if (cell.formula && cell.dirty) valueAt(id, at);
             });
+        }
+    }
+
+    // Delivers the collected changes to every listener, then starts a new collection.
+    void deliver() {
+        ChangeSet done = std::move(changes);
+        changes = ChangeSet{};
+        for (const auto& [id, listener] : listeners) {
+            listener(done);
         }
     }
 };
@@ -135,7 +199,10 @@ Result<SheetId> Workbook::addSheet(std::string name) {
     if (auto ok = impl_->checkName(name, SheetId{0}); !ok) return ok.error();
     const SheetId id{impl_->nextSheetId++};
     impl_->sheets.push_back(Impl::SheetEntry{id, std::move(name), Sheet{}});
-    impl_->recalculateAll();
+    impl_->changes.sheetsChanged.push_back(id);
+    impl_->markAllFormulasDirty();  // formulas that named this sheet may now resolve
+    impl_->recalculate();
+    impl_->deliver();
     return id;
 }
 
@@ -144,7 +211,10 @@ Result<void> Workbook::renameSheet(SheetId sheet, std::string name) {
     if (!entry) return error(EngineError::Code::NoSuchSheet, "no sheet with this id");
     if (auto ok = impl_->checkName(name, sheet); !ok) return ok.error();
     entry->name = std::move(name);
-    impl_->recalculateAll();
+    impl_->changes.sheetsChanged.push_back(sheet);
+    impl_->markAllFormulasDirty();
+    impl_->recalculate();
+    impl_->deliver();
     return {};
 }
 
@@ -154,7 +224,10 @@ Result<void> Workbook::removeSheet(SheetId sheet) {
     if (it == impl_->sheets.end()) return error(EngineError::Code::NoSuchSheet, "no sheet with this id");
     if (impl_->sheets.size() == 1) return error(EngineError::Code::LastSheet, "a workbook keeps at least one sheet");
     impl_->sheets.erase(it);
-    impl_->recalculateAll();  // formulas that used the sheet now show #REF!
+    impl_->changes.sheetsChanged.push_back(sheet);
+    impl_->markAllFormulasDirty();  // formulas that used the sheet now show #REF!
+    impl_->recalculate();
+    impl_->deliver();
     return {};
 }
 
@@ -173,30 +246,49 @@ Result<void> Workbook::setCell(SheetId sheet, CellAddress at, std::string input)
     if (!at.isValid()) return error(EngineError::Code::OutOfRange, "cell is outside the sheet limits");
 
     const std::string_view text = trimmed(input);
+    StoredCell cell;
     if (!text.empty() && text.front() == '=') {
         auto parsed = formula::parseFormula(text.substr(1), formula::Syntax::A1);
         if (!parsed) return parsed.error();
-        StoredCell cell;
         cell.input = std::move(input);
         cell.formula = std::move(parsed).value();
-        entry->cells.set(at, std::move(cell));
-        impl_->recalculateAll();
-        return {};
-    }
-
-    auto parsed = parseCellInput(input);
-    if (!parsed) return parsed.error();
-    if (parsed.value().kind() == CellKind::Empty) {
-        // Clearing removes the value; the cell's style goes with it (styles arrive in F8).
-        entry->cells.erase(at);
+        cell.dirty = true;
+        formula::collectReferences(*cell.formula, cell.references);
     } else {
-        StoredCell cell;
+        auto parsed = parseCellInput(input);
+        if (!parsed) return parsed.error();
+        if (parsed.value().kind() == CellKind::Empty) {
+            // Clearing removes the value; the cell's style goes with it (styles arrive in F8).
+            entry->cells.erase(at);
+            impl_->changes.cellsChanged.push_back(RangeAddress{at, at});
+            impl_->markDependents({Impl::Location{sheet, at}});
+            impl_->recalculate();
+            impl_->deliver();
+            return {};
+        }
         cell.input = std::move(input);
         cell.value = std::move(parsed).value();
-        entry->cells.set(at, std::move(cell));
     }
-    impl_->recalculateAll();
+
+    entry->cells.set(at, std::move(cell));
+    impl_->changes.cellsChanged.push_back(RangeAddress{at, at});
+    impl_->markDependents({Impl::Location{sheet, at}});
+    impl_->recalculate();
+    impl_->deliver();
     return {};
+}
+
+ListenerId Workbook::addChangeListener(ChangeListener listener) {
+    const ListenerId id{impl_->nextListenerId++};
+    impl_->listeners.emplace_back(id, std::move(listener));
+    return id;
+}
+
+void Workbook::removeChangeListener(ListenerId id) {
+    auto& listeners = impl_->listeners;
+    listeners.erase(std::remove_if(listeners.begin(), listeners.end(),
+                                   [&](const auto& entry) { return entry.first == id; }),
+                    listeners.end());
 }
 
 Result<CellView> Workbook::cell(SheetId sheet, CellAddress at) const {

@@ -4,6 +4,7 @@
 #include <map>
 #include <memory>
 #include <string>
+#include <vector>
 
 #include "formula/ast.h"
 #include "tableur/engine/address.h"
@@ -19,10 +20,11 @@ struct StoredCell {
     StyleId style;
     std::shared_ptr<const formula::Expr> formula;  // null for a constant
 
-    // Recalculation bookkeeping: the pass in which `value` was last computed, and whether it is
-    // being computed right now (used to find cycles).
-    std::uint32_t calcPass = 0;
-    bool calcBusy = false;
+    // References the formula reads, from its syntax. Used to find which formulas a change affects.
+    std::vector<formula::Reference> references;
+
+    bool dirty = false;     // the value is out of date and must be computed again
+    bool calcBusy = false;  // being computed right now (a cycle if it is asked for again)
 };
 
 // Sparse cell storage for one sheet. Only non-empty cells take memory.
