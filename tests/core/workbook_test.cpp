@@ -123,11 +123,59 @@ TEST(WorkbookCells, RejectsOutOfRangeAddresses) {
     EXPECT_EQ(book.cell(sheet, CellAddress{0, 16384}).error().code, EngineError::Code::OutOfRange);
 }
 
-TEST(WorkbookCells, FormulasAreRejectedUntilF3) {
+TEST(WorkbookCells, InvalidFormulaLeavesCellUnchanged) {
     Workbook book = makeWorkbook();
-    const auto result = book.setCell(firstSheet(book), CellAddress{0, 0}, "=1+1");
+    const SheetId sheet = firstSheet(book);
+    ASSERT_TRUE(book.setCell(sheet, CellAddress{0, 0}, "7").ok());
+    const auto result = book.setCell(sheet, CellAddress{0, 0}, "=1+");
     ASSERT_FALSE(result.ok());
     EXPECT_EQ(result.error().code, EngineError::Code::InvalidFormula);
+    EXPECT_EQ(book.cell(sheet, CellAddress{0, 0}).value().text, "7");
+}
+
+TEST(WorkbookCells, FormulaCellShowsItsComputedValueAndText) {
+    Workbook book = makeWorkbook();
+    const SheetId sheet = firstSheet(book);
+    ASSERT_TRUE(book.setCell(sheet, CellAddress{0, 0}, "2").ok());
+    ASSERT_TRUE(book.setCell(sheet, CellAddress{1, 0}, "=A1*3").ok());
+    const auto view = book.cell(sheet, CellAddress{1, 0}).value();
+    EXPECT_EQ(view.kind, CellKind::Number);
+    EXPECT_DOUBLE_EQ(view.number, 6.0);
+    EXPECT_EQ(view.text, "6");
+    EXPECT_EQ(view.formula, "=A1*3");
+}
+
+TEST(WorkbookCells, EditingAPrecedentRecalculatesDependents) {
+    Workbook book = makeWorkbook();
+    const SheetId sheet = firstSheet(book);
+    ASSERT_TRUE(book.setCell(sheet, CellAddress{0, 0}, "2").ok());
+    ASSERT_TRUE(book.setCell(sheet, CellAddress{1, 0}, "=A1+1").ok());
+    ASSERT_TRUE(book.setCell(sheet, CellAddress{0, 0}, "10").ok());
+    EXPECT_EQ(book.cell(sheet, CellAddress{1, 0}).value().text, "11");
+}
+
+TEST(WorkbookCells, CycleShowsCircError) {
+    Workbook book = makeWorkbook();
+    const SheetId sheet = firstSheet(book);
+    ASSERT_TRUE(book.setCell(sheet, CellAddress{0, 0}, "=B1").ok());
+    ASSERT_TRUE(book.setCell(sheet, CellAddress{0, 1}, "=A1").ok());
+    const auto view = book.cell(sheet, CellAddress{0, 0}).value();
+    EXPECT_EQ(view.kind, CellKind::Error);
+    EXPECT_EQ(view.error, ErrorValue::Circ);
+    EXPECT_EQ(view.text, "#CIRC!");
+}
+
+TEST(WorkbookCells, FormulaAcrossSheetsFollowsRenameAndRemoval) {
+    Workbook book = makeWorkbook();
+    const SheetId first = firstSheet(book);
+    const SheetId other = book.addSheet("Data").value();
+    ASSERT_TRUE(book.setCell(other, CellAddress{0, 0}, "5").ok());
+    ASSERT_TRUE(book.setCell(first, CellAddress{0, 0}, "=Data.A1+1").ok());
+    EXPECT_EQ(book.cell(first, CellAddress{0, 0}).value().text, "6");
+
+    ASSERT_TRUE(book.removeSheet(other).ok());
+    const auto view = book.cell(first, CellAddress{0, 0}).value();
+    EXPECT_EQ(view.error, ErrorValue::Ref);
 }
 
 TEST(WorkbookCells, CellsStayPerSheet) {

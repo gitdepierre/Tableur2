@@ -4,6 +4,11 @@ add_library(tableur_core STATIC
     cell_input.cpp
     display.cpp
     error.cpp
+    formula/ast.cpp
+    formula/evaluator.cpp
+    formula/functions.cpp
+    formula/parser.cpp
+    formula/printer.cpp
     value.cpp
     version.cpp
     workbook.cpp

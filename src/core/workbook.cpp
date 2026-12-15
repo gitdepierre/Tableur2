@@ -2,11 +2,14 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cstdint>
 #include <string_view>
 #include <utility>
 
 #include "cell_input.h"
 #include "display.h"
+#include "formula/evaluator.h"
+#include "formula/parser.h"
 #include "sheet.h"
 
 namespace tableur {
@@ -14,6 +17,12 @@ namespace {
 
 bool isBlank(std::string_view text) {
     return std::all_of(text.begin(), text.end(), [](char c) { return std::isspace(static_cast<unsigned char>(c)) != 0; });
+}
+
+std::string_view trimmed(std::string_view text) {
+    while (!text.empty() && std::isspace(static_cast<unsigned char>(text.front()))) text.remove_prefix(1);
+    while (!text.empty() && std::isspace(static_cast<unsigned char>(text.back()))) text.remove_suffix(1);
+    return text;
 }
 
 bool equalsIgnoreCase(std::string_view a, std::string_view b) {
@@ -32,7 +41,8 @@ EngineError error(EngineError::Code code, const char* message) {
 
 }  // namespace
 
-struct Workbook::Impl {
+// The workbook's state. It is also the resolver that formulas read cells through.
+struct Workbook::Impl : formula::Resolver {
     struct SheetEntry {
         SheetId id;
         std::string name;
@@ -41,6 +51,7 @@ struct Workbook::Impl {
 
     std::vector<SheetEntry> sheets;
     std::uint32_t nextSheetId = 1;
+    std::uint32_t calcPass = 0;
 
     SheetEntry* findSheet(SheetId id) {
         const auto it = std::find_if(sheets.begin(), sheets.end(), [&](const SheetEntry& s) { return s.id == id; });
@@ -52,7 +63,7 @@ struct Workbook::Impl {
     }
 
     // Checks a sheet name against the rules in workbook.h. `self` is the sheet being renamed,
-    // or nullopt-like zero id when adding a new sheet, so that a sheet may keep its own name.
+    // or an id that no sheet has when adding a new sheet, so that a sheet may keep its own name.
     Result<void> checkName(std::string_view name, SheetId self) const {
         if (isBlank(name)) {
             return error(EngineError::Code::InvalidName, "sheet name is empty");
@@ -66,6 +77,46 @@ struct Workbook::Impl {
             }
         }
         return {};
+    }
+
+    // formula::Resolver ------------------------------------------------------------------------
+
+    std::optional<SheetId> sheetNamed(std::string_view name) const override {
+        for (const SheetEntry& s : sheets) {
+            if (equalsIgnoreCase(s.name, name)) return s.id;
+        }
+        return std::nullopt;
+    }
+
+    // Returns the value of a cell. A formula is computed the first time it is needed in a pass.
+    // A cell that is already being computed is in a cycle, which gives #CIRC! (ADR-0010).
+    CellValue valueAt(SheetId sheet, CellAddress at) override {
+        SheetEntry* entry = findSheet(sheet);
+        if (!entry) return CellValue::error(ErrorValue::Ref);
+        StoredCell* cell = entry->cells.find(at);
+        if (!cell) return CellValue{};
+        if (!cell->formula) return cell->value;
+        if (cell->calcPass == calcPass) return cell->value;
+        if (cell->calcBusy) return CellValue::error(ErrorValue::Circ);
+
+        cell->calcBusy = true;
+        formula::Evaluator evaluator(*this, sheet);
+        CellValue result = evaluator.scalar(*cell->formula);
+        cell->calcBusy = false;
+        cell->value = result;
+        cell->calcPass = calcPass;
+        return result;
+    }
+
+    // Computes every formula. Called after each command. F4 replaces this with incremental updates.
+    void recalculateAll() {
+        ++calcPass;
+        for (SheetEntry& entry : sheets) {
+            const SheetId id = entry.id;
+            entry.cells.forEach([&](CellAddress at, StoredCell& cell) {
+                if (cell.formula) valueAt(id, at);
+            });
+        }
     }
 };
 
@@ -84,6 +135,7 @@ Result<SheetId> Workbook::addSheet(std::string name) {
     if (auto ok = impl_->checkName(name, SheetId{0}); !ok) return ok.error();
     const SheetId id{impl_->nextSheetId++};
     impl_->sheets.push_back(Impl::SheetEntry{id, std::move(name), Sheet{}});
+    impl_->recalculateAll();
     return id;
 }
 
@@ -92,6 +144,7 @@ Result<void> Workbook::renameSheet(SheetId sheet, std::string name) {
     if (!entry) return error(EngineError::Code::NoSuchSheet, "no sheet with this id");
     if (auto ok = impl_->checkName(name, sheet); !ok) return ok.error();
     entry->name = std::move(name);
+    impl_->recalculateAll();
     return {};
 }
 
@@ -101,6 +154,7 @@ Result<void> Workbook::removeSheet(SheetId sheet) {
     if (it == impl_->sheets.end()) return error(EngineError::Code::NoSuchSheet, "no sheet with this id");
     if (impl_->sheets.size() == 1) return error(EngineError::Code::LastSheet, "a workbook keeps at least one sheet");
     impl_->sheets.erase(it);
+    impl_->recalculateAll();  // formulas that used the sheet now show #REF!
     return {};
 }
 
@@ -118,17 +172,30 @@ Result<void> Workbook::setCell(SheetId sheet, CellAddress at, std::string input)
     if (!entry) return error(EngineError::Code::NoSuchSheet, "no sheet with this id");
     if (!at.isValid()) return error(EngineError::Code::OutOfRange, "cell is outside the sheet limits");
 
+    const std::string_view text = trimmed(input);
+    if (!text.empty() && text.front() == '=') {
+        auto parsed = formula::parseFormula(text.substr(1), formula::Syntax::A1);
+        if (!parsed) return parsed.error();
+        StoredCell cell;
+        cell.input = std::move(input);
+        cell.formula = std::move(parsed).value();
+        entry->cells.set(at, std::move(cell));
+        impl_->recalculateAll();
+        return {};
+    }
+
     auto parsed = parseCellInput(input);
     if (!parsed) return parsed.error();
     if (parsed.value().kind() == CellKind::Empty) {
         // Clearing removes the value; the cell's style goes with it (styles arrive in F8).
         entry->cells.erase(at);
-        return {};
+    } else {
+        StoredCell cell;
+        cell.input = std::move(input);
+        cell.value = std::move(parsed).value();
+        entry->cells.set(at, std::move(cell));
     }
-    StoredCell cell;
-    cell.input = std::move(input);
-    cell.value = std::move(parsed).value();
-    entry->cells.set(at, std::move(cell));
+    impl_->recalculateAll();
     return {};
 }
 
@@ -146,6 +213,9 @@ Result<CellView> Workbook::cell(SheetId sheet, CellAddress at) const {
     if (const auto number = stored->value.asNumber()) view.number = *number;
     if (const auto errorValue = stored->value.asError()) view.error = *errorValue;
     view.text = displayText(stored->value);
+    if (stored->formula) {
+        view.formula = "=" + formula::printFormula(*stored->formula, formula::Syntax::A1);
+    }
     view.style = stored->style;
     return view;
 }

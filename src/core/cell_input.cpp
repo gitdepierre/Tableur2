@@ -64,12 +64,18 @@ Result<CellValue> parseCellInput(std::string_view input) {
     if (equalsIgnoreCase(text, "FALSE")) {
         return CellValue::boolean(false);
     }
-    if (isPlainNumber(text)) {
-        // The text was validated above, so strtod reads all of it and only in the "." form.
-        const std::string copy(text);
-        return CellValue::number(std::strtod(copy.c_str(), nullptr));
+    if (const auto number = parseNumber(text)) {
+        return CellValue::number(*number);
     }
     return CellValue::text(std::string(input));
+}
+
+std::optional<double> parseNumber(std::string_view input) {
+    const std::string_view text = trim(input);
+    if (!isPlainNumber(text)) return std::nullopt;
+    // The text was validated above, so strtod reads all of it and only in the "." form.
+    const std::string copy(text);
+    return std::strtod(copy.c_str(), nullptr);
 }
 
 }  // namespace tableur
