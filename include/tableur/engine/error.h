@@ -18,6 +18,8 @@ struct EngineError {
         InvalidFormula,
         NoSuchSheet,
         NameInUse,
+        InvalidName,
+        LastSheet,
         NothingToUndo,
         NothingToRedo,
         IoFailed,

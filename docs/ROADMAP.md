@@ -20,7 +20,7 @@ Rules that apply to every milestone:
 |---|---|---|---|
 | F0 | Foundations | Configure works with the pinned libraries. Empty `tableur_core` library builds. Test target runs. | Done |
 | F1 | Value model | `CellAddress`, `RangeAddress`, `CellValue`, `CellView`, `EngineError`, `Result<T>` implemented and tested. | Done |
-| F2 | Workbook and cells | `Workbook::create`, sheets, `setCell`, `cell`, `range`. Display text formatting for numbers and text. Contract tests pass. | Planned |
+| F2 | Workbook and cells | `Workbook::create`, sheets, `setCell`, `cell`, `range`. Display text formatting for numbers and text. Contract tests pass. | Done |
 | F3 | Formulas | Lexer, parser, evaluator, A1 and OpenFormula syntax, error values, dependency tracking, `#CIRC!`. Core function set (PRD FR-M05). | Planned |
 | F4 | Recalculation and change events | Recalculation after edits, `ChangeSet` listeners, incremental updates. | Planned |
 | F5 | Undo, redo and structure | Undo and redo owned by the engine (ADR-0018). Insert and delete rows and columns with reference adjustment. | Planned |

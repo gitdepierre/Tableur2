@@ -1,8 +1,9 @@
 # Engine API (draft)
 
-Status: **Draft.** This is the planned public contract of the engine (`include/tableur/engine/`), defined by
-[ADR-0018](../decisions/README.md#adr-0018-engine-and-ui-are-separated-by-a-public-api-contract). Nothing here
-is implemented yet. The UI is built against this document and the fake engine, not against `src/core/`.
+Status: **Draft.** This is the public contract of the engine (`include/tableur/engine/`), defined by
+[ADR-0018](../decisions/README.md#adr-0018-engine-and-ui-are-separated-by-a-public-api-contract). The value types
+and the sheet and cell facade (F1 and F2) are implemented. The rest is planned. The UI is built against this
+document and the fake engine, not against `src/core/`.
 
 Review of this document and of every API change: **approved by the owner, 2026-12-15** (see section 9).
 
@@ -173,3 +174,4 @@ Adopted:
 |---|---|---|
 | 2026-12-15 | Draft created from ADR-0018. | Owner (ADR-0018 validated) |
 | 2026-12-15 | API review rule (section 9) approved. | Owner |
+| 2026-12-15 | F2: `Workbook` facade implemented (sections 2 and 3, sheets and cells). `EngineError::Code` gains `InvalidName` and `LastSheet` (additive). `SheetId`, `SheetInfo` and `Workbook::range` added. Formulas are rejected with `InvalidFormula` until F3. | Pending owner review (additive) |
