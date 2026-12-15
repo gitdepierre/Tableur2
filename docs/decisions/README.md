@@ -33,6 +33,7 @@ reference. Earlier per-file versions remain in git history.
 | [ADR-0016](#adr-0016-shared-cell-styles-and-rich-text-as-runs-d15) | Shared cell styles and rich text runs | D15 | Accepted |
 | [ADR-0017](#adr-0017-product-phases-replace-the-fixed-milestone-list-for-scope-d17) | Product phases replace the fixed milestone list | D17 | Accepted |
 | [ADR-0018](#adr-0018-engine-and-ui-are-separated-by-a-public-api-contract) | Engine and UI separated by a public API contract | D18 (new) | Accepted |
+| [ADR-0019](#adr-0019-undo-keeps-snapshots-of-the-workbook) | Undo keeps snapshots of the workbook | F5 | Proposed |
 
 ---
 
@@ -408,3 +409,35 @@ and the fake engine, not the engine's source. The engine API doc and changelog c
 - **API review:** approved by the owner on 2026-12-15. The rule is in [docs/engine/API.md](../engine/API.md), section 9.
 
 The contract is in [docs/engine/API.md](../engine/API.md).
+
+---
+
+## ADR-0019: Undo keeps snapshots of the workbook
+
+- **Status:** Proposed (F5 implementation; awaiting owner approval).
+- **Date:** 2026-12-15
+
+### Context
+
+Undo and redo are owned by the engine (ADR-0018, FR-E04). Every command that changes the workbook, including
+sheet and structure edits, must be reversible. Commands mix content changes, formula rewrites and
+recalculation, so an inverse for each command would be large and easy to get wrong.
+
+### Decision
+
+Before a command changes anything, the engine copies the workbook content (sheets, cells, formulas and
+values) onto an undo stack. Undo restores the last copy and moves the current content to the redo stack.
+The stacks are kept in memory, are not saved to the file, and are capped at 200 steps.
+
+### Alternatives considered
+
+- **Inverse commands** (for example "clear this cell" for "set this cell"). Small per command, but every
+  structure edit would need its own inverse, including the formula rewrites.
+- **Operation log replayed from the start.** Simple to store, but slow for long sessions.
+
+### Consequences
+
+Memory grows with the size of the workbook for each step, up to the cap. The copies share formula trees
+(they are immutable), so the cost is mainly the cell maps. If this becomes a problem for large sheets,
+inverse commands can replace the snapshots for cell edits later, without changing the public API.
+

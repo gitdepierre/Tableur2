@@ -1,6 +1,8 @@
 #pragma once
 
+#include <functional>
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -53,5 +55,11 @@ struct Expr {
 
 // Every reference in the formula, in source order. Used for dependency tracking.
 void collectReferences(const Expr& expr, std::vector<Reference>& out);
+
+// Maps each reference of a formula. Returning nullopt replaces the reference with #REF!.
+using ReferenceMapper = std::function<std::optional<Reference>(const Reference&)>;
+
+// Copies an expression with its references mapped (used by row and column edits).
+ExprPtr mapReferences(const Expr& expr, const ReferenceMapper& map);
 
 }  // namespace tableur::formula

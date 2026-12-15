@@ -44,10 +44,29 @@ public:
 
     void erase(CellAddress at) { cells_.erase(key(at)); }
 
+    // Moves cells: `move` gives the new address of a cell, or nullopt to drop it.
+    template <typename Move>
+    void remap(Move&& move) {
+        std::map<std::uint64_t, StoredCell> next;
+        for (auto& [k, cell] : cells_) {
+            if (const auto to = move(addressOf(k))) {
+                next.emplace(key(*to), std::move(cell));
+            }
+        }
+        cells_ = std::move(next);
+    }
+
     // Visits every non-empty cell in row-major order.
     template <typename Visit>
     void forEach(Visit&& visit) {
         for (auto& [k, cell] : cells_) {
+            visit(addressOf(k), cell);
+        }
+    }
+
+    template <typename Visit>
+    void forEach(Visit&& visit) const {
+        for (const auto& [k, cell] : cells_) {
             visit(addressOf(k), cell);
         }
     }

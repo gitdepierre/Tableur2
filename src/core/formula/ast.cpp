@@ -37,4 +37,26 @@ void collectReferences(const Expr& expr, std::vector<Reference>& out) {
     }
 }
 
+ExprPtr mapReferences(const Expr& expr, const ReferenceMapper& map) {
+    if (expr.kind == Expr::Kind::Reference) {
+        if (auto mapped = map(expr.reference)) {
+            Expr e = expr;
+            e.reference = std::move(*mapped);
+            return std::make_shared<const Expr>(std::move(e));
+        }
+        Expr e;
+        e.kind = Expr::Kind::Literal;
+        e.literal = CellValue::error(ErrorValue::Ref);
+        return std::make_shared<const Expr>(std::move(e));
+    }
+    if (expr.children.empty()) {
+        return std::make_shared<const Expr>(expr);
+    }
+    Expr e = expr;
+    for (ExprPtr& child : e.children) {
+        child = mapReferences(*child, map);
+    }
+    return std::make_shared<const Expr>(std::move(e));
+}
+
 }  // namespace tableur::formula

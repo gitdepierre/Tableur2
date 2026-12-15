@@ -25,11 +25,20 @@ struct SheetInfo {
     bool hidden = false;
 };
 
+// An area of one sheet.
+struct SheetRange {
+    SheetId sheet;
+    RangeAddress area;
+};
+
 // What one successful command changed. Cells changed by recalculation are included.
+// `cellsChanged` and `changedRanges` describe the same cells. `changedRanges` also names the sheet,
+// which a UI needs to repaint the right grid. `cellsChanged` is kept from the draft API (see API.md).
 struct ChangeSet {
     std::vector<RangeAddress> cellsChanged;
+    std::vector<SheetRange> changedRanges;
     std::vector<SheetId> sheetsChanged;  // sheets added, renamed, removed or reordered
-    bool structureChanged = false;       // rows or columns inserted or deleted (F5)
+    bool structureChanged = false;       // rows or columns inserted or deleted
 };
 
 struct ListenerId {
@@ -67,6 +76,19 @@ public:
     Result<CellView> cell(SheetId sheet, CellAddress at) const;
     // Row-major copy of every cell in the area.
     Result<std::vector<CellView>> range(SheetId sheet, RangeAddress area) const;
+
+    // Rows and columns (FR-E11). Cells move, and references to moved cells follow them. A reference
+    // to a deleted cell becomes #REF!. Returns OutOfRange when cells would be pushed off the sheet.
+    Result<void> insertRows(SheetId sheet, std::uint32_t at, std::uint32_t count);
+    Result<void> deleteRows(SheetId sheet, std::uint32_t at, std::uint32_t count);
+    Result<void> insertColumns(SheetId sheet, std::uint16_t at, std::uint16_t count);
+    Result<void> deleteColumns(SheetId sheet, std::uint16_t at, std::uint16_t count);
+
+    // Undo and redo (FR-E04). Every successful command adds one entry. The history is in memory.
+    Result<void> undo();
+    Result<void> redo();
+    bool canUndo() const;
+    bool canRedo() const;
 
     // Change notifications. After each successful command, each listener receives one ChangeSet
     // before the call returns. The listener runs on the calling thread.

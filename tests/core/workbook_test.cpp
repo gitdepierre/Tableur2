@@ -279,5 +279,125 @@ TEST(WorkbookChanges, SheetCommandsReportSheetIds) {
     EXPECT_NE(std::find(seen.begin(), seen.end(), added), seen.end());
 }
 
+TEST(WorkbookUndo, UndoAndRedoARename) {
+    Workbook book = makeWorkbook();
+    const SheetId sheet = firstSheet(book);
+    EXPECT_FALSE(book.canUndo());
+    EXPECT_EQ(book.undo().error().code, EngineError::Code::NothingToUndo);
+
+    ASSERT_TRUE(book.setCell(sheet, CellAddress{0, 0}, "5").ok());
+    ASSERT_TRUE(book.setCell(sheet, CellAddress{0, 0}, "6").ok());
+    EXPECT_EQ(book.cell(sheet, CellAddress{0, 0}).value().text, "6");
+
+    ASSERT_TRUE(book.undo().ok());
+    EXPECT_EQ(book.cell(sheet, CellAddress{0, 0}).value().text, "5");
+    EXPECT_TRUE(book.canRedo());
+
+    ASSERT_TRUE(book.redo().ok());
+    EXPECT_EQ(book.cell(sheet, CellAddress{0, 0}).value().text, "6");
+    EXPECT_EQ(book.redo().error().code, EngineError::Code::NothingToRedo);
+}
+
+TEST(WorkbookUndo, NewEditClearsRedoHistory) {
+    Workbook book = makeWorkbook();
+    const SheetId sheet = firstSheet(book);
+    ASSERT_TRUE(book.setCell(sheet, CellAddress{0, 0}, "1").ok());
+    ASSERT_TRUE(book.undo().ok());
+    ASSERT_TRUE(book.setCell(sheet, CellAddress{0, 1}, "2").ok());
+    EXPECT_FALSE(book.canRedo());
+}
+
+TEST(WorkbookUndo, UndoesSheetCommands) {
+    Workbook book = makeWorkbook();
+    const SheetId added = book.addSheet("Temp").value();
+    ASSERT_TRUE(book.undo().ok());
+    for (const SheetInfo& info : book.sheets()) {
+        EXPECT_NE(info.id, added);
+    }
+}
+
+TEST(WorkbookStructure, InsertRowShiftsCellsAndFormulas) {
+    Workbook book = makeWorkbook();
+    const SheetId sheet = firstSheet(book);
+    ASSERT_TRUE(book.setCell(sheet, CellAddress{0, 0}, "1").ok());   // A1
+    ASSERT_TRUE(book.setCell(sheet, CellAddress{1, 0}, "2").ok());   // A2
+    ASSERT_TRUE(book.setCell(sheet, CellAddress{0, 1}, "=A2").ok()); // B1 refers to A2
+
+    ASSERT_TRUE(book.insertRows(sheet, 0, 1).ok());
+    EXPECT_EQ(book.cell(sheet, CellAddress{0, 0}).value().kind, CellKind::Empty);
+    EXPECT_EQ(book.cell(sheet, CellAddress{1, 0}).value().text, "1");
+    EXPECT_EQ(book.cell(sheet, CellAddress{2, 0}).value().text, "2");
+    // The formula moved down with its row from B1 to B2, and now reads A3.
+    const auto moved = book.cell(sheet, CellAddress{1, 1}).value();
+    EXPECT_EQ(moved.formula, "=A3");
+    EXPECT_EQ(moved.text, "2");
+}
+
+TEST(WorkbookStructure, DeletingAReferencedRowGivesRefError) {
+    Workbook book = makeWorkbook();
+    const SheetId sheet = firstSheet(book);
+    ASSERT_TRUE(book.setCell(sheet, CellAddress{1, 0}, "9").ok());   // A2
+    ASSERT_TRUE(book.setCell(sheet, CellAddress{0, 1}, "=A2+1").ok());
+    ASSERT_TRUE(book.deleteRows(sheet, 1, 1).ok());
+    EXPECT_EQ(book.cell(sheet, CellAddress{0, 1}).value().error, ErrorValue::Ref);
+}
+
+TEST(WorkbookStructure, RangesShrinkWhenRowsAreDeleted) {
+    Workbook book = makeWorkbook();
+    const SheetId sheet = firstSheet(book);
+    for (std::uint32_t row = 0; row < 4; ++row) {
+        ASSERT_TRUE(book.setCell(sheet, CellAddress{row, 0}, std::to_string(row + 1)).ok());  // 1..4
+    }
+    ASSERT_TRUE(book.setCell(sheet, CellAddress{0, 2}, "=SUM(A1:A4)").ok());
+    ASSERT_TRUE(book.deleteRows(sheet, 1, 2).ok());  // removes 2 and 3
+    EXPECT_EQ(book.cell(sheet, CellAddress{0, 2}).value().formula, "=SUM(A1:A2)");
+    EXPECT_EQ(book.cell(sheet, CellAddress{0, 2}).value().text, "5");
+}
+
+TEST(WorkbookStructure, InsertColumnStretchesRangesThatCrossIt) {
+    Workbook book = makeWorkbook();
+    const SheetId sheet = firstSheet(book);
+    ASSERT_TRUE(book.setCell(sheet, CellAddress{0, 0}, "1").ok());
+    ASSERT_TRUE(book.setCell(sheet, CellAddress{0, 1}, "2").ok());
+    ASSERT_TRUE(book.setCell(sheet, CellAddress{0, 3}, "=SUM(A1:B1)").ok());
+    ASSERT_TRUE(book.insertColumns(sheet, 1, 1).ok());  // new column B
+    EXPECT_EQ(book.cell(sheet, CellAddress{0, 4}).value().formula, "=SUM(A1:C1)");
+    EXPECT_EQ(book.cell(sheet, CellAddress{0, 4}).value().text, "3");
+}
+
+TEST(WorkbookStructure, UndoRestoresRowsAndFormulas) {
+    Workbook book = makeWorkbook();
+    const SheetId sheet = firstSheet(book);
+    ASSERT_TRUE(book.setCell(sheet, CellAddress{1, 0}, "3").ok());
+    ASSERT_TRUE(book.setCell(sheet, CellAddress{0, 1}, "=A2").ok());
+    ASSERT_TRUE(book.insertRows(sheet, 0, 5).ok());
+    ASSERT_TRUE(book.undo().ok());
+    EXPECT_EQ(book.cell(sheet, CellAddress{1, 0}).value().text, "3");
+    EXPECT_EQ(book.cell(sheet, CellAddress{0, 1}).value().formula, "=A2");
+}
+
+TEST(WorkbookStructure, RejectsEditsThatWouldPushContentOffTheSheet) {
+    Workbook book = makeWorkbook();
+    const SheetId sheet = firstSheet(book);
+    ASSERT_TRUE(book.setCell(sheet, CellAddress{1048575, 0}, "last").ok());
+    EXPECT_EQ(book.insertRows(sheet, 0, 1).error().code, EngineError::Code::OutOfRange);
+    EXPECT_EQ(book.cell(sheet, CellAddress{1048575, 0}).value().text, "last");
+}
+
+TEST(WorkbookChanges, StructureChangesReportTheSheet) {
+    Workbook book = makeWorkbook();
+    const SheetId sheet = firstSheet(book);
+    ASSERT_TRUE(book.setCell(sheet, CellAddress{0, 0}, "1").ok());
+    bool structural = false;
+    SheetId reported{};
+    book.addChangeListener([&](const ChangeSet& changes) {
+        structural = changes.structureChanged;
+        if (!changes.changedRanges.empty()) reported = changes.changedRanges.front().sheet;
+    });
+    ASSERT_TRUE(book.insertRows(sheet, 0, 1).ok());
+    EXPECT_TRUE(structural);
+    EXPECT_EQ(reported, sheet);
+}
+
 }  // namespace
 }  // namespace tableur

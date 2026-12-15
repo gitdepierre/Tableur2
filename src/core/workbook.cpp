@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cctype>
 #include <cstdint>
+#include <optional>
 #include <string_view>
 #include <utility>
 
@@ -14,6 +15,9 @@
 
 namespace tableur {
 namespace {
+
+// Undo history is kept in memory and capped so that long sessions stay bounded.
+constexpr std::size_t kMaxUndoDepth = 200;
 
 bool isBlank(std::string_view text) {
     return std::all_of(text.begin(), text.end(), [](char c) { return std::isspace(static_cast<unsigned char>(c)) != 0; });
@@ -44,6 +48,71 @@ bool contains(const RangeAddress& area, CellAddress at) {
            at.column <= area.last.column;
 }
 
+// A row or column insertion or deletion. `rows` selects the dimension.
+struct Shift {
+    bool rows = true;
+    bool insert = true;
+    std::uint32_t at = 0;
+    std::uint32_t count = 0;
+};
+
+// New index of one row or column, or nullopt when it was deleted.
+std::optional<std::uint32_t> mapIndex(std::uint32_t index, const Shift& s) {
+    if (s.insert) return index >= s.at ? index + s.count : index;
+    if (index < s.at) return index;
+    if (index >= s.at + s.count) return index - s.count;
+    return std::nullopt;
+}
+
+// New span of an inclusive index range [lo, hi], or nullopt when every index in it was deleted.
+std::optional<std::pair<std::uint32_t, std::uint32_t>> mapSpan(std::uint32_t lo, std::uint32_t hi, const Shift& s) {
+    if (s.insert) {
+        // Insertion inside a span stretches it, because only the upper end moves past the insertion.
+        return std::pair{mapIndex(lo, s).value(), mapIndex(hi, s).value()};
+    }
+    const std::uint32_t end = s.at + s.count;  // first index after the deleted block
+    const std::uint32_t newLo = lo < s.at ? lo : (lo < end ? s.at : lo - s.count);
+    if (hi < s.at) return std::pair{newLo, hi};
+    if (hi < end) {
+        // The span ends inside the deleted block: it keeps only what lies before the block.
+        if (s.at == 0 || lo >= s.at) return std::nullopt;
+        return std::pair{newLo, s.at - 1};
+    }
+    return std::pair{newLo, hi - s.count};
+}
+
+// Applies a shift to one reference. Whole columns are unaffected by row edits, and whole rows by column edits.
+std::optional<formula::Reference> shiftReference(formula::Reference ref, const Shift& s) {
+    const bool affected = s.rows ? ref.shape != formula::RangeShape::Columns
+                                 : ref.shape != formula::RangeShape::Rows;
+    if (!affected) return ref;
+
+    const auto position = [&](const formula::Corner& c) {
+        return s.rows ? c.address.row : static_cast<std::uint32_t>(c.address.column);
+    };
+    const auto place = [&](formula::Corner& c, std::uint32_t value) {
+        if (s.rows) {
+            c.address.row = value;
+        } else {
+            c.address.column = static_cast<std::uint16_t>(value);
+        }
+    };
+
+    const std::uint32_t a = position(ref.first);
+    const std::uint32_t b = position(ref.last);
+    const auto span = mapSpan(std::min(a, b), std::max(a, b), s);
+    if (!span) return std::nullopt;
+    if (a <= b) {
+        place(ref.first, span->first);
+        place(ref.last, span->second);
+    } else {
+        place(ref.first, span->second);
+        place(ref.last, span->first);
+    }
+    if (!ref.isRange) ref.last = ref.first;
+    return ref;
+}
+
 }  // namespace
 
 // The workbook's state. It is also the resolver that formulas read cells through.
@@ -59,8 +128,17 @@ struct Workbook::Impl : formula::Resolver {
         CellAddress at;
     };
 
+    // A copy of the content, for undo and redo.
+    struct Snapshot {
+        std::vector<SheetEntry> sheets;
+        std::uint32_t nextSheetId = 1;
+        bool structural = false;  // the command that made this state changed rows or columns
+    };
+
     std::vector<SheetEntry> sheets;
     std::uint32_t nextSheetId = 1;
+    std::vector<Snapshot> undoStack;
+    std::vector<Snapshot> redoStack;
     std::vector<std::pair<ListenerId, ChangeListener>> listeners;
     std::uint32_t nextListenerId = 1;
     ChangeSet changes;  // collected while one command runs, then delivered
@@ -91,6 +169,23 @@ struct Workbook::Impl : formula::Resolver {
         return {};
     }
 
+    // Change bookkeeping ----------------------------------------------------------------------
+
+    void noteArea(SheetId sheet, RangeAddress area) {
+        changes.cellsChanged.push_back(area);
+        changes.changedRanges.push_back(SheetRange{sheet, area});
+    }
+
+    void noteCell(SheetId sheet, CellAddress at) { noteArea(sheet, RangeAddress{at, at}); }
+
+    // Saves the current content so that the command about to run can be undone. Call it after the
+    // command is known to succeed, and before it changes anything.
+    void record(bool structural) {
+        undoStack.push_back(Snapshot{sheets, nextSheetId, structural});
+        if (undoStack.size() > kMaxUndoDepth) undoStack.erase(undoStack.begin());
+        redoStack.clear();
+    }
+
     // formula::Resolver ------------------------------------------------------------------------
 
     std::optional<SheetId> sheetNamed(std::string_view name) const override {
@@ -116,7 +211,7 @@ struct Workbook::Impl : formula::Resolver {
         cell->calcBusy = false;
         cell->dirty = false;
         if (result != cell->value) {
-            changes.cellsChanged.push_back(RangeAddress{at, at});
+            noteCell(sheet, at);
         }
         cell->value = result;
         return result;
@@ -133,7 +228,8 @@ struct Workbook::Impl : formula::Resolver {
                 if (!found) continue;
                 target = *found;
             }
-            if (target == where.sheet && contains(ref.area(), where.at)) return true;
+            RangeAddress area = ref.area();
+            if (target == where.sheet && contains(area, where.at)) return true;
         }
         return false;
     }
@@ -155,7 +251,7 @@ struct Workbook::Impl : formula::Resolver {
         }
     }
 
-    // Marks every formula dirty. Used when sheet names change, because references resolve by name.
+    // Marks every formula dirty. Used when sheet names or cell positions change.
     void markAllFormulasDirty() {
         for (SheetEntry& entry : sheets) {
             entry.cells.forEach([](CellAddress, StoredCell& cell) {
@@ -174,8 +270,119 @@ struct Workbook::Impl : formula::Resolver {
         }
     }
 
+    // Reports every cell whose content differs between two states of the workbook.
+    void diffInto(const std::vector<SheetEntry>& before) {
+        const auto findBefore = [&](SheetId id) -> const SheetEntry* {
+            for (const SheetEntry& s : before) {
+                if (s.id == id) return &s;
+            }
+            return nullptr;
+        };
+        for (const SheetEntry& now : sheets) {
+            const SheetEntry* old = findBefore(now.id);
+            if (!old || old->name != now.name) {
+                changes.sheetsChanged.push_back(now.id);
+            }
+            const auto same = [](const StoredCell* a, const StoredCell* b) {
+                if (!a || !b) return a == b;
+                return a->input == b->input && a->value == b->value && a->formula == b->formula;
+            };
+            now.cells.forEach([&](CellAddress at, const StoredCell& cell) {
+                const StoredCell* previous = old ? old->cells.find(at) : nullptr;
+                if (!same(&cell, previous)) noteCell(now.id, at);
+            });
+            if (old) {
+                old->cells.forEach([&](CellAddress at, const StoredCell&) {
+                    if (!now.cells.find(at)) noteCell(now.id, at);
+                });
+            }
+        }
+        for (const SheetEntry& old : before) {
+            if (!findSheetInList(sheets, old.id)) changes.sheetsChanged.push_back(old.id);
+        }
+    }
+
+    static const SheetEntry* findSheetInList(const std::vector<SheetEntry>& list, SheetId id) {
+        for (const SheetEntry& s : list) {
+            if (s.id == id) return &s;
+        }
+        return nullptr;
+    }
+
+    // Rows and columns (FR-E11). Checks the edit, then moves cells and rewrites references.
+    Result<void> applyShift(SheetId sheet, const Shift& s) {
+        SheetEntry* target = findSheet(sheet);
+        if (!target) return error(EngineError::Code::NoSuchSheet, "no sheet with this id");
+        const std::uint64_t limit = s.rows ? kMaxRows : kMaxColumns;
+        if (s.count == 0) return error(EngineError::Code::OutOfRange, "count must be at least one");
+        if (s.at >= limit) return error(EngineError::Code::OutOfRange, "position is outside the sheet");
+        if (s.insert) {
+            // Refuse rather than push content off the sheet, as Calc does.
+            bool overflow = false;
+            target->cells.forEach([&](CellAddress at, const StoredCell&) {
+                const std::uint64_t index = s.rows ? at.row : at.column;
+                if (index >= s.at && index + s.count >= limit) overflow = true;
+            });
+            if (overflow) return error(EngineError::Code::OutOfRange, "cells would move past the sheet limit");
+        } else if (static_cast<std::uint64_t>(s.at) + s.count > limit) {
+            return error(EngineError::Code::OutOfRange, "range is outside the sheet limits");
+        }
+
+        record(true);
+        target->cells.remap([&](CellAddress at) -> std::optional<CellAddress> {
+            if (s.rows) {
+                const auto row = mapIndex(at.row, s);
+                if (!row) return std::nullopt;
+                return CellAddress{*row, at.column};
+            }
+            const auto column = mapIndex(at.column, s);
+            if (!column) return std::nullopt;
+            return CellAddress{at.row, static_cast<std::uint16_t>(*column)};
+        });
+
+        // Rewrite the formulas of every sheet that refer to the edited sheet.
+        for (SheetEntry& entry : sheets) {
+            const SheetId home = entry.id;
+            entry.cells.forEach([&](CellAddress, StoredCell& cell) {
+                if (!cell.formula) return;
+                cell.formula = formula::mapReferences(*cell.formula, [&](const formula::Reference& ref) {
+                    SheetId targetId = home;
+                    if (!ref.sheet.empty()) {
+                        const auto found = sheetNamed(ref.sheet);
+                        if (!found) return std::optional<formula::Reference>(ref);
+                        targetId = *found;
+                    }
+                    if (targetId != sheet) return std::optional<formula::Reference>(ref);
+                    return shiftReference(ref, s);
+                });
+                cell.references.clear();
+                formula::collectReferences(*cell.formula, cell.references);
+            });
+        }
+
+        markAllFormulasDirty();
+        recalculate();
+        const CellAddress from = s.rows ? CellAddress{s.at, 0} : CellAddress{0, static_cast<std::uint16_t>(s.at)};
+        noteArea(sheet, RangeAddress{from, CellAddress{kMaxRows - 1, kMaxColumns - 1}});
+        deliver(true);
+        return {};
+    }
+
+    // Puts a saved state back. The state that is replaced goes to `opposite` (the other history stack).
+    void restore(Snapshot target, std::vector<Snapshot>& opposite) {
+        std::vector<SheetEntry> before = sheets;
+        opposite.push_back(Snapshot{sheets, nextSheetId, target.structural});
+        sheets = std::move(target.sheets);
+        nextSheetId = target.nextSheetId;
+        markAllFormulasDirty();
+        recalculate();
+        diffInto(before);
+        deliver(target.structural);
+    }
+
     // Delivers the collected changes to every listener, then starts a new collection.
-    void deliver() {
+    void deliver(bool structural = false) {
+        changes.structureChanged = structural;
         ChangeSet done = std::move(changes);
         changes = ChangeSet{};
         for (const auto& [id, listener] : listeners) {
@@ -197,6 +404,7 @@ Workbook& Workbook::operator=(Workbook&&) noexcept = default;
 
 Result<SheetId> Workbook::addSheet(std::string name) {
     if (auto ok = impl_->checkName(name, SheetId{0}); !ok) return ok.error();
+    impl_->record(false);
     const SheetId id{impl_->nextSheetId++};
     impl_->sheets.push_back(Impl::SheetEntry{id, std::move(name), Sheet{}});
     impl_->changes.sheetsChanged.push_back(id);
@@ -207,10 +415,10 @@ Result<SheetId> Workbook::addSheet(std::string name) {
 }
 
 Result<void> Workbook::renameSheet(SheetId sheet, std::string name) {
-    Impl::SheetEntry* entry = impl_->findSheet(sheet);
-    if (!entry) return error(EngineError::Code::NoSuchSheet, "no sheet with this id");
+    if (!impl_->findSheet(sheet)) return error(EngineError::Code::NoSuchSheet, "no sheet with this id");
     if (auto ok = impl_->checkName(name, sheet); !ok) return ok.error();
-    entry->name = std::move(name);
+    impl_->record(false);
+    impl_->findSheet(sheet)->name = std::move(name);
     impl_->changes.sheetsChanged.push_back(sheet);
     impl_->markAllFormulasDirty();
     impl_->recalculate();
@@ -219,11 +427,11 @@ Result<void> Workbook::renameSheet(SheetId sheet, std::string name) {
 }
 
 Result<void> Workbook::removeSheet(SheetId sheet) {
-    const auto it = std::find_if(impl_->sheets.begin(), impl_->sheets.end(),
-                                 [&](const Impl::SheetEntry& s) { return s.id == sheet; });
-    if (it == impl_->sheets.end()) return error(EngineError::Code::NoSuchSheet, "no sheet with this id");
+    if (!impl_->findSheet(sheet)) return error(EngineError::Code::NoSuchSheet, "no sheet with this id");
     if (impl_->sheets.size() == 1) return error(EngineError::Code::LastSheet, "a workbook keeps at least one sheet");
-    impl_->sheets.erase(it);
+    impl_->record(false);
+    impl_->sheets.erase(std::find_if(impl_->sheets.begin(), impl_->sheets.end(),
+                                     [&](const Impl::SheetEntry& s) { return s.id == sheet; }));
     impl_->changes.sheetsChanged.push_back(sheet);
     impl_->markAllFormulasDirty();  // formulas that used the sheet now show #REF!
     impl_->recalculate();
@@ -241,12 +449,12 @@ std::vector<SheetInfo> Workbook::sheets() const {
 }
 
 Result<void> Workbook::setCell(SheetId sheet, CellAddress at, std::string input) {
-    Impl::SheetEntry* entry = impl_->findSheet(sheet);
-    if (!entry) return error(EngineError::Code::NoSuchSheet, "no sheet with this id");
+    if (!impl_->findSheet(sheet)) return error(EngineError::Code::NoSuchSheet, "no sheet with this id");
     if (!at.isValid()) return error(EngineError::Code::OutOfRange, "cell is outside the sheet limits");
 
     const std::string_view text = trimmed(input);
     StoredCell cell;
+    bool clear = false;
     if (!text.empty() && text.front() == '=') {
         auto parsed = formula::parseFormula(text.substr(1), formula::Syntax::A1);
         if (!parsed) return parsed.error();
@@ -258,25 +466,72 @@ Result<void> Workbook::setCell(SheetId sheet, CellAddress at, std::string input)
         auto parsed = parseCellInput(input);
         if (!parsed) return parsed.error();
         if (parsed.value().kind() == CellKind::Empty) {
-            // Clearing removes the value; the cell's style goes with it (styles arrive in F8).
-            entry->cells.erase(at);
-            impl_->changes.cellsChanged.push_back(RangeAddress{at, at});
-            impl_->markDependents({Impl::Location{sheet, at}});
-            impl_->recalculate();
-            impl_->deliver();
-            return {};
+            clear = true;  // clearing removes the value; the cell's style goes with it (F8)
+        } else {
+            cell.input = std::move(input);
+            cell.value = std::move(parsed).value();
         }
-        cell.input = std::move(input);
-        cell.value = std::move(parsed).value();
     }
 
-    entry->cells.set(at, std::move(cell));
-    impl_->changes.cellsChanged.push_back(RangeAddress{at, at});
+    impl_->record(false);
+    Impl::SheetEntry* entry = impl_->findSheet(sheet);
+    if (clear) {
+        entry->cells.erase(at);
+    } else {
+        entry->cells.set(at, std::move(cell));
+    }
+    impl_->noteCell(sheet, at);
     impl_->markDependents({Impl::Location{sheet, at}});
     impl_->recalculate();
     impl_->deliver();
     return {};
 }
+
+// ---- Rows and columns -----------------------------------------------------------------------
+
+Result<void> Workbook::insertRows(SheetId sheet, std::uint32_t at, std::uint32_t count) {
+    return impl_->applyShift(sheet, Shift{true, true, at, count});
+}
+
+Result<void> Workbook::deleteRows(SheetId sheet, std::uint32_t at, std::uint32_t count) {
+    return impl_->applyShift(sheet, Shift{true, false, at, count});
+}
+
+Result<void> Workbook::insertColumns(SheetId sheet, std::uint16_t at, std::uint16_t count) {
+    return impl_->applyShift(sheet, Shift{false, true, at, count});
+}
+
+Result<void> Workbook::deleteColumns(SheetId sheet, std::uint16_t at, std::uint16_t count) {
+    return impl_->applyShift(sheet, Shift{false, false, at, count});
+}
+
+// ---- Undo and redo --------------------------------------------------------------------------
+
+Result<void> Workbook::undo() {
+    if (impl_->undoStack.empty()) return error(EngineError::Code::NothingToUndo, "nothing to undo");
+    Impl::Snapshot target = std::move(impl_->undoStack.back());
+    impl_->undoStack.pop_back();
+    impl_->restore(std::move(target), impl_->redoStack);
+    return {};
+}
+
+Result<void> Workbook::redo() {
+    if (impl_->redoStack.empty()) return error(EngineError::Code::NothingToRedo, "nothing to redo");
+    Impl::Snapshot target = std::move(impl_->redoStack.back());
+    impl_->redoStack.pop_back();
+    impl_->restore(std::move(target), impl_->undoStack);
+    return {};
+}
+
+bool Workbook::canUndo() const {
+    return !impl_->undoStack.empty();
+}
+
+bool Workbook::canRedo() const {
+    return !impl_->redoStack.empty();
+}
+
+// ---- Change listeners -----------------------------------------------------------------------
 
 ListenerId Workbook::addChangeListener(ChangeListener listener) {
     const ListenerId id{impl_->nextListenerId++};
@@ -290,6 +545,8 @@ void Workbook::removeChangeListener(ListenerId id) {
                                    [&](const auto& entry) { return entry.first == id; }),
                     listeners.end());
 }
+
+// ---- Reading --------------------------------------------------------------------------------
 
 Result<CellView> Workbook::cell(SheetId sheet, CellAddress at) const {
     const Impl::SheetEntry* entry = impl_->findSheet(sheet);
