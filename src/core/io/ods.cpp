@@ -105,41 +105,51 @@ void writeCell(pugi::xml_node row, const CellRecord& record) {
     cell.append_child("text:p").append_child(pugi::node_pcdata).set_value(displayText(record.value).c_str());
 }
 
-// Writes the column widths, then the rows with their cells and heights. Runs of default columns and empty rows
-// are compressed with the repeat attributes.
+// Writes the columns that have a width or are hidden. Runs of default columns are compressed with the repeat
+// attribute. Hidden columns use table:visibility="collapse" (ODF 1.2).
 void writeSheetColumns(pugi::xml_node table, const SheetRecord& sheet) {
+    std::set<std::uint32_t> indexes;
+    for (const auto& [column, width] : sheet.columnWidths) indexes.insert(column);
+    for (std::uint16_t column : sheet.hiddenColumns) indexes.insert(column);
     std::uint32_t nextColumn = 0;
-    for (const auto& [column, width] : sheet.columnWidths) {
+    for (std::uint32_t column : indexes) {
         if (column > nextColumn) {
             table.append_child("table:table-column").append_attribute("table:number-columns-repeated") =
                 std::to_string(column - nextColumn).c_str();
         }
-        table.append_child("table:table-column").append_attribute("table:style-name") =
-            ("cw" + std::to_string(width)).c_str();
+        pugi::xml_node node = table.append_child("table:table-column");
+        if (const auto width = sheet.columnWidths.find(static_cast<std::uint16_t>(column)); width != sheet.columnWidths.end()) {
+            node.append_attribute("table:style-name") = ("cw" + std::to_string(width->second)).c_str();
+        }
+        if (sheet.hiddenColumns.count(static_cast<std::uint16_t>(column)) != 0) {
+            node.append_attribute("table:visibility") = "collapse";
+        }
         nextColumn = column + 1;
     }
 }
 
+// Writes the rows that have cells, a height or are hidden, with the empty rows between them compressed.
 void writeSheetContent(pugi::xml_node table, const SheetRecord& sheet) {
     const std::vector<CellRecord>& cells = sheet.cells;
-    auto height = sheet.rowHeights.begin();
+    std::set<std::uint32_t> rows;
+    for (const CellRecord& cell : cells) rows.insert(cell.at.row);
+    for (const auto& [row, height] : sheet.rowHeights) rows.insert(row);
+    for (std::uint32_t row : sheet.hiddenRows) rows.insert(row);
+
     std::uint32_t nextRow = 0;
     std::size_t i = 0;
-    while (i < cells.size() || height != sheet.rowHeights.end()) {
-        std::uint32_t row = UINT32_MAX;
-        if (i < cells.size()) row = cells[i].at.row;
-        if (height != sheet.rowHeights.end() && height->first < row) row = height->first;
-
+    for (std::uint32_t row : rows) {
         if (row > nextRow) {
             pugi::xml_node gap = table.append_child("table:table-row");
             gap.append_attribute("table:number-rows-repeated") = std::to_string(row - nextRow).c_str();
             gap.append_child("table:table-cell");
         }
         pugi::xml_node rowNode = table.append_child("table:table-row");
-        if (height != sheet.rowHeights.end() && height->first == row) {
+        if (const auto height = sheet.rowHeights.find(row); height != sheet.rowHeights.end()) {
             rowNode.append_attribute("table:style-name") = ("rh" + std::to_string(height->second)).c_str();
-            ++height;
         }
+        if (sheet.hiddenRows.count(row) != 0) rowNode.append_attribute("table:visibility") = "collapse";
+
         std::uint32_t nextColumn = 0;
         while (i < cells.size() && cells[i].at.row == row) {
             const std::uint32_t column = cells[i].at.column;
@@ -153,8 +163,6 @@ void writeSheetContent(pugi::xml_node table, const SheetRecord& sheet) {
     }
 }
 
-
-// Number formats are data styles. Fixed decimals use number:number, percentages add a percent sign.
 void writeDataStyle(pugi::xml_node automatic, const NumberFormat& format, std::uint32_t index) {
     if (format.kind == NumberFormatKind::General) return;
     const std::string decimals = std::to_string(format.decimals);
@@ -242,10 +250,16 @@ void writeAutomaticStyles(pugi::xml_node automatic, const DocumentRecord& docume
         if (style.number.kind != NumberFormatKind::General) {
             node.append_attribute("style:data-style-name") = dataStyleName(index).c_str();
         }
-        if (style.fillColor || style.wrap) {
+        const Borders& borders = style.borders;
+        if (style.fillColor || style.wrap || borders != Borders{}) {
             pugi::xml_node cell = node.append_child("style:table-cell-properties");
             if (style.fillColor) cell.append_attribute("fo:background-color") = hexColour(*style.fillColor).c_str();
             if (style.wrap) cell.append_attribute("fo:wrap-option") = "wrap";
+            const char* line = "0.75pt solid #000000";
+            if (borders.top) cell.append_attribute("fo:border-top") = line;
+            if (borders.bottom) cell.append_attribute("fo:border-bottom") = line;
+            if (borders.left) cell.append_attribute("fo:border-left") = line;
+            if (borders.right) cell.append_attribute("fo:border-right") = line;
         }
         if (style.bold || style.italic || style.underline || style.strikethrough || style.textColor != 0 ||
             !style.fontFamily.empty() || style.fontSize != 0) {
@@ -505,6 +519,9 @@ private:
         pugi::xml_node cell = node.child("style:table-cell-properties");
         if (const auto fill = parseHexColour(cell.attribute("fo:background-color").value())) style.fillColor = *fill;
         style.wrap = std::string(cell.attribute("fo:wrap-option").value()) == "wrap";
+        // A border is any solid line; the width and colour are fixed (thin black) for now.
+        const auto hasBorder = [&](const char* name) { return std::string(cell.attribute(name).value()).find("solid") != std::string::npos; };
+        style.borders = Borders{hasBorder("fo:border-top"), hasBorder("fo:border-bottom"), hasBorder("fo:border-left"), hasBorder("fo:border-right")};
         pugi::xml_node text = node.child("style:text-properties");
         style.bold = std::string(text.attribute("fo:font-weight").value()) == "bold";
         style.italic = std::string(text.attribute("fo:font-style").value()) == "italic";
@@ -574,6 +591,9 @@ Result<void> readRows(pugi::xml_node parent, SheetRecord& sheet, std::uint32_t& 
     const auto readRow = [&](pugi::xml_node rowNode) -> Result<void> {
         const std::string repeatText = rowNode.attribute("table:number-rows-repeated").value();
         const std::uint32_t repeat = repeatText.empty() ? 1 : static_cast<std::uint32_t>(std::strtoul(repeatText.c_str(), nullptr, 10));
+        if (std::string(rowNode.attribute("table:visibility").value()) == "collapse") {
+            for (std::uint32_t r = 0; r < repeat && row + r < kMaxRows; ++r) sheet.hiddenRows.insert(row + r);
+        }
         if (const auto height = styles.rowHeight(rowNode.attribute("table:style-name").value())) {
             for (std::uint32_t r = 0; r < repeat && row + r < kMaxRows; ++r) sheet.rowHeights[row + r] = *height;
         }
@@ -631,6 +651,11 @@ void readColumns(pugi::xml_node parent, SheetRecord& sheet, std::uint32_t& colum
             if (const auto width = styles.columnWidth(node.attribute("table:style-name").value())) {
                 for (std::uint32_t c = 0; c < repeat && column + c < kMaxColumns; ++c) {
                     sheet.columnWidths[static_cast<std::uint16_t>(column + c)] = *width;
+                }
+            }
+            if (std::string(node.attribute("table:visibility").value()) == "collapse") {
+                for (std::uint32_t c = 0; c < repeat && column + c < kMaxColumns; ++c) {
+                    sheet.hiddenColumns.insert(static_cast<std::uint16_t>(column + c));
                 }
             }
             column += repeat;

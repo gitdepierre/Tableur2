@@ -11,6 +11,7 @@
 #include <QMenuBar>
 #include <QMetaObject>
 #include <QStatusBar>
+#include <QTest>
 #include <QTabBar>
 #include <QToolBar>
 
@@ -296,6 +297,33 @@ TEST(Sizes, ColumnWidthAndRowHeightApplyToTheSelectionAndAreUndoable) {
     menuItem(window, "&Edit", "&Undo")->trigger();
     EXPECT_EQ(window.session()->workbook()->rowHeights(sheet).value().size(), 0u);
     EXPECT_EQ(window.failures, 0);
+}
+
+TEST(Layout, BordersApplyToTheSelection) {
+    QuietWindow window;
+    const SheetId sheet = window.session()->workbook()->sheets().front().id;
+    window.grid()->selectRange(RangeAddress{CellAddress{0, 0}, CellAddress{1, 1}});
+    for (QAction* action : menuItem(window, "F&ormat", "&Borders")->menu()->actions()) {
+        if (action->text() == "&All Borders") action->trigger();
+    }
+    const CellStyle style = window.session()->workbook()->style(
+        window.session()->workbook()->cell(sheet, CellAddress{0, 0}).value().style);
+    EXPECT_EQ(style.borders, (Borders{true, true, true, true}));
+    EXPECT_EQ(window.failures, 0);
+}
+
+TEST(Layout, HiddenRowsAreSkippedByTheCursorAndCanBeShown) {
+    QuietWindow window;
+    window.grid()->setCurrentCell(CellAddress{0, 0});
+    window.grid()->selectRange(RangeAddress{CellAddress{1, 0}, CellAddress{1, 0}});
+    window.setRowsHiddenInSelection(true);
+    window.grid()->setCurrentCell(CellAddress{0, 0});
+    QTest::keyClick(window.grid(), Qt::Key_Down);
+    EXPECT_EQ(window.grid()->currentCell(), (CellAddress{2, 0}));
+    window.grid()->selectRange(RangeAddress{CellAddress{0, 0}, CellAddress{5, 0}});
+    window.setRowsHiddenInSelection(false);
+    const SheetId sheet = window.session()->workbook()->sheets().front().id;
+    EXPECT_TRUE(window.session()->workbook()->hiddenRows(sheet).value().empty());
 }
 
 TEST(Window, MinimiseAndZoomAreInTheWindowMenu) {

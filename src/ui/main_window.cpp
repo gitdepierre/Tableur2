@@ -228,6 +228,26 @@ MainWindow::MainWindow(QWidget* parent)
     addCommand(format, tr("Column &Width..."), QKeySequence(), [this] { chooseColumnWidth(); });
     addCommand(format, tr("Row &Height..."), QKeySequence(), [this] { chooseRowHeight(); });
     format->addSeparator();
+    QMenu* borders = format->addMenu(tr("&Borders"));
+    const auto borderCommand = [this, addCommand](QMenu* menu, const QString& text, Borders edges) {
+        addCommand(menu, text, QKeySequence(), [this, edges] {
+            StylePatch patch;
+            patch.borders = edges;
+            formatSelection(patch);
+        });
+    };
+    borderCommand(borders, tr("&All Borders"), Borders{true, true, true, true});
+    borderCommand(borders, tr("&Bottom Border"), Borders{false, true, false, false});
+    borderCommand(borders, tr("&Top Border"), Borders{true, false, false, false});
+    borderCommand(borders, tr("&Left Border"), Borders{false, false, true, false});
+    borderCommand(borders, tr("&Right Border"), Borders{false, false, false, true});
+    borderCommand(borders, tr("&No Borders"), Borders{});
+    format->addSeparator();
+    addCommand(format, tr("&Hide Rows"), QKeySequence(), [this] { setRowsHiddenInSelection(true); });
+    addCommand(format, tr("&Show Rows"), QKeySequence(), [this] { setRowsHiddenInSelection(false); });
+    addCommand(format, tr("Hide &Columns"), QKeySequence(), [this] { setColumnsHiddenInSelection(true); });
+    addCommand(format, tr("Show &Columns"), QKeySequence(), [this] { setColumnsHiddenInSelection(false); });
+    format->addSeparator();
     addCommand(format, tr("&Clear Formatting"), QKeySequence(), [this] {
         StylePatch patch;
         patch.bold = false;
@@ -810,6 +830,72 @@ void MainWindow::chooseRowHeight() {
     const int height = QInputDialog::getInt(this, tr("Row Height"), tr("Height in pixels:"), static_cast<int>(kDefaultRowHeight),
                                             static_cast<int>(kMinRowHeight), static_cast<int>(kMaxRowHeight), 1, &ok);
     if (ok) setRowHeightForSelection(static_cast<std::uint32_t>(height));
+}
+
+namespace {
+
+// Largest selection that rows or columns can be hidden in one command; each one is an undo step.
+constexpr std::uint32_t kMaxHiddenAtOnce = 10'000;
+
+}  // namespace
+
+void MainWindow::setRowsHiddenInSelection(bool hidden) {
+    if (!session_->workbook() || (grid_->isEditing() && !grid_->commitEdit())) return;
+    const RangeAddress area = grid_->selection();
+    Workbook* book = session_->workbook();
+    if (hidden) {
+        const std::uint32_t count = area.last.row - area.first.row + 1;
+        if (count > kMaxHiddenAtOnce) {
+            reportError(tr("Hide rows"), EngineError{EngineError::Code::OutOfRange, "too many rows selected"});
+            return;
+        }
+        for (std::uint32_t row = area.first.row; row <= area.last.row; ++row) {
+            if (auto set = book->setRowHidden(currentSheet_, row, true); !set) {
+                reportError(tr("Hide rows"), set.error());
+                return;
+            }
+        }
+        return;
+    }
+    // Showing only touches rows that are hidden inside the selection.
+    const auto hiddenRows = book->hiddenRows(currentSheet_);
+    if (!hiddenRows) return;
+    for (std::uint32_t row : hiddenRows.value()) {
+        if (row < area.first.row || row > area.last.row) continue;
+        if (auto set = book->setRowHidden(currentSheet_, row, false); !set) {
+            reportError(tr("Show rows"), set.error());
+            return;
+        }
+    }
+}
+
+void MainWindow::setColumnsHiddenInSelection(bool hidden) {
+    if (!session_->workbook() || (grid_->isEditing() && !grid_->commitEdit())) return;
+    const RangeAddress area = grid_->selection();
+    Workbook* book = session_->workbook();
+    if (hidden) {
+        const std::uint32_t count = area.last.column - area.first.column + 1;
+        if (count > kMaxHiddenAtOnce) {
+            reportError(tr("Hide columns"), EngineError{EngineError::Code::OutOfRange, "too many columns selected"});
+            return;
+        }
+        for (std::uint32_t column = area.first.column; column <= area.last.column; ++column) {
+            if (auto set = book->setColumnHidden(currentSheet_, static_cast<std::uint16_t>(column), true); !set) {
+                reportError(tr("Hide columns"), set.error());
+                return;
+            }
+        }
+        return;
+    }
+    const auto hiddenColumns = book->hiddenColumns(currentSheet_);
+    if (!hiddenColumns) return;
+    for (std::uint16_t column : hiddenColumns.value()) {
+        if (column < area.first.column || column > area.last.column) continue;
+        if (auto set = book->setColumnHidden(currentSheet_, column, false); !set) {
+            reportError(tr("Show columns"), set.error());
+            return;
+        }
+    }
 }
 
 void MainWindow::setFontSize(int points) {

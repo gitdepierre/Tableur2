@@ -95,6 +95,8 @@ private:
     Workbook* book_ = nullptr;
     GridGeometry geometry_;  // the sizes of the attached sheet's columns and rows
     void refreshGeometry();
+    bool isColumnHidden(std::uint16_t column) const;
+    bool isRowHidden(std::uint32_t row) const;
     bool showGridlines_ = true;
     bool showFormulas_ = false;
     SheetId sheet_;

@@ -168,6 +168,14 @@ after the call; it does not read the engine again to find what changed.
 - The ODS file stores them as column and row styles, in inches (96 pixels to the inch) and reads them back.
 - Each call is one undo step. Resizing a range of columns is therefore one undo step per column.
 
+### Borders and hidden rows and columns (F12)
+
+- `CellStyle.borders` is a `Borders` value with `top`, `bottom`, `left` and `right`. A border is a thin black line.
+  `StylePatch.borders` sets all four edges at once. ODS stores them as solid cell borders; widths and colours are not
+  kept yet.
+- `setColumnHidden`, `setRowHidden`, `hiddenColumns` and `hiddenRows` hide and show columns and rows. A hidden column
+  or row keeps its content and its size. Changes are undoable. ODS stores them with `table:visibility="collapse"`.
+
 ## 5a. Clipboard and editing (F10)
 
 - `CellView::input` is the text that re-enters a cell when it is edited: the formula with its leading `=`, or the
@@ -225,6 +233,7 @@ Adopted:
 |---|---|---|
 | 2026-12-15 | Draft created from ADR-0018. | Owner (ADR-0018 validated) |
 | 2026-12-15 | API review rule (section 9) approved. | Owner |
+| 2026-12-15 | F12 (borders and hidden rows and columns): `Borders`, `StylePatch.borders`, `setColumnHidden`, `setRowHidden`, `hiddenColumns`, `hiddenRows`. Saved in ODS. Additive. | Pending owner review (additive) |
 | 2026-12-15 | F12 (sizes): `setColumnWidth`, `setRowHeight`, `columnWidths`, `rowHeights`, `AxisSize`. Saved in ODS. Additive. | Pending owner review (additive) |
 | 2026-12-15 | F12 (text properties): `CellStyle` and `StylePatch` gain font family, font size, underline, strikethrough and wrap. Saved in ODS. Additive. | Pending owner review (additive) |
 | 2026-12-15 | F12 (find): `Workbook::find`. Additive. Only ASCII case is folded. | Pending owner review (additive) |

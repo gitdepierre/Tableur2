@@ -7,6 +7,7 @@
 #include <fstream>
 #include <iterator>
 #include <map>
+#include <set>
 #include <sstream>
 #include <optional>
 #include <string_view>
@@ -176,6 +177,8 @@ struct Workbook::Impl : formula::Resolver {
         Sheet cells;
         std::map<std::uint16_t, std::uint32_t> columnWidths;  // only sizes other than the default
         std::map<std::uint32_t, std::uint32_t> rowHeights;
+        std::set<std::uint16_t> hiddenColumns;
+        std::set<std::uint32_t> hiddenRows;
     };
 
     struct Location {
@@ -399,7 +402,8 @@ struct Workbook::Impl : formula::Resolver {
             if (!old || old->name != now.name) {
                 changes.sheetsChanged.push_back(now.id);
             }
-            if (old && (old->columnWidths != now.columnWidths || old->rowHeights != now.rowHeights)) {
+            if (old && (old->columnWidths != now.columnWidths || old->rowHeights != now.rowHeights ||
+                        old->hiddenColumns != now.hiddenColumns || old->hiddenRows != now.hiddenRows)) {
                 noteArea(now.id, RangeAddress{CellAddress{0, 0}, CellAddress{kMaxRows - 1, kMaxColumns - 1}});
             }
             const auto same = [](const StoredCell* a, const StoredCell* b) {
@@ -509,6 +513,8 @@ struct Workbook::Impl : formula::Resolver {
             record.name = entry.name;
             record.columnWidths = entry.columnWidths;
             record.rowHeights = entry.rowHeights;
+            record.hiddenColumns = entry.hiddenColumns;
+            record.hiddenRows = entry.hiddenRows;
             entry.cells.forEach([&](CellAddress at, const StoredCell& cell) {
                 record.cells.push_back(io::CellRecord{at, cell.value, cell.formula, cell.style.value});
             });
@@ -548,7 +554,8 @@ Result<Workbook> Workbook::open(const std::filesystem::path& file) {
         if (auto ok = impl->checkName(sheet.name, SheetId{0}); !ok) {
             return EngineError{EngineError::Code::CorruptFile, "a sheet name in the file is not valid"};
         }
-        Impl::SheetEntry entry{SheetId{impl->nextSheetId++}, sheet.name, Sheet{}, sheet.columnWidths, sheet.rowHeights};
+        Impl::SheetEntry entry{SheetId{impl->nextSheetId++}, sheet.name, Sheet{}, sheet.columnWidths, sheet.rowHeights,
+                               sheet.hiddenColumns, sheet.hiddenRows};
         for (io::CellRecord& record : sheet.cells) {
             StoredCell cell;
             if (record.formula) {
@@ -1028,6 +1035,48 @@ Result<std::vector<AxisSize>> Workbook::rowHeights(SheetId sheet) const {
     std::vector<AxisSize> sizes;
     for (const auto& [row, height] : entry->rowHeights) sizes.push_back(AxisSize{row, height});
     return sizes;
+}
+
+Result<void> Workbook::setColumnHidden(SheetId sheet, std::uint16_t column, bool hidden) {
+    if (!impl_->findSheet(sheet)) return error(EngineError::Code::NoSuchSheet, "no sheet with this id");
+    if (column >= kMaxColumns) return error(EngineError::Code::OutOfRange, "column is outside the sheet limits");
+    impl_->record(false);
+    auto& columns = impl_->findSheet(sheet)->hiddenColumns;
+    if (hidden) {
+        columns.insert(column);
+    } else {
+        columns.erase(column);
+    }
+    impl_->noteArea(sheet, RangeAddress{CellAddress{0, column}, CellAddress{kMaxRows - 1, column}});
+    impl_->deliver();
+    return {};
+}
+
+Result<void> Workbook::setRowHidden(SheetId sheet, std::uint32_t row, bool hidden) {
+    if (!impl_->findSheet(sheet)) return error(EngineError::Code::NoSuchSheet, "no sheet with this id");
+    if (row >= kMaxRows) return error(EngineError::Code::OutOfRange, "row is outside the sheet limits");
+    impl_->record(false);
+    auto& rows = impl_->findSheet(sheet)->hiddenRows;
+    if (hidden) {
+        rows.insert(row);
+    } else {
+        rows.erase(row);
+    }
+    impl_->noteArea(sheet, RangeAddress{CellAddress{row, 0}, CellAddress{row, kMaxColumns - 1}});
+    impl_->deliver();
+    return {};
+}
+
+Result<std::vector<std::uint16_t>> Workbook::hiddenColumns(SheetId sheet) const {
+    const Impl::SheetEntry* entry = impl_->findSheet(sheet);
+    if (!entry) return error(EngineError::Code::NoSuchSheet, "no sheet with this id");
+    return std::vector<std::uint16_t>(entry->hiddenColumns.begin(), entry->hiddenColumns.end());
+}
+
+Result<std::vector<std::uint32_t>> Workbook::hiddenRows(SheetId sheet) const {
+    const Impl::SheetEntry* entry = impl_->findSheet(sheet);
+    if (!entry) return error(EngineError::Code::NoSuchSheet, "no sheet with this id");
+    return std::vector<std::uint32_t>(entry->hiddenRows.begin(), entry->hiddenRows.end());
 }
 
 Result<CellView> Workbook::cell(SheetId sheet, CellAddress at) const {

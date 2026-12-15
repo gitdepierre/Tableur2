@@ -128,6 +128,7 @@ TEST(MvpFlows, FormatAHeaderThenUndo) {
     header.underline = true;
     header.fillColor = 0xDDEEFF;
     header.fontSize = 14;
+    header.borders = Borders{true, true, true, true};
     window.setColumnWidthForSelection(140);
     ASSERT_TRUE(book->formatRange(sheet, window.grid()->selection(), header).ok());
     for (std::uint16_t column = 0; column < 4; ++column) {

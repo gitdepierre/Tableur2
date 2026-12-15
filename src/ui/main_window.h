@@ -82,6 +82,10 @@ public:
     void setRowHeightForSelection(std::uint32_t height);
     void chooseColumnWidth();
     void chooseRowHeight();
+    // Hides or shows the selected rows or columns (FR-E12). Each row or column is its own undo step, and a selection
+    // larger than the limit is refused.
+    void setRowsHiddenInSelection(bool hidden);
+    void setColumnsHiddenInSelection(bool hidden);
     // Sets the text Find Next searches for, without asking (used by tests).
     void setFindTextForTest(const QString& text) { findText_ = text; }
     // Go to cell (FR-P06): selects a cell or range written in A1 notation.

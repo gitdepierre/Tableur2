@@ -120,6 +120,11 @@ public:
     // The sizes that differ from the default, in index order.
     Result<std::vector<AxisSize>> columnWidths(SheetId sheet) const;
     Result<std::vector<AxisSize>> rowHeights(SheetId sheet) const;
+    // Hidden rows and columns (FR-E12). Hidden rows and columns keep their content. Undoable.
+    Result<void> setColumnHidden(SheetId sheet, std::uint16_t column, bool hidden);
+    Result<void> setRowHidden(SheetId sheet, std::uint32_t row, bool hidden);
+    Result<std::vector<std::uint16_t>> hiddenColumns(SheetId sheet) const;
+    Result<std::vector<std::uint32_t>> hiddenRows(SheetId sheet) const;
     Result<void> renameSheet(SheetId sheet, std::string name);
     // Returns LastSheet when removing the only sheet left.
     Result<void> removeSheet(SheetId sheet);

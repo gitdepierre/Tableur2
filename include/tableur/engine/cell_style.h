@@ -22,12 +22,23 @@ struct NumberFormat {
 
 // The formatting of one cell. Colours are 0xRRGGBB. The default is plain: black text, no fill, General
 // alignment, General number format (ADR-0016).
+// Which edges of a cell have a thin black border (FR-S01 and FR-S04 in part).
+struct Borders {
+    bool top = false;
+    bool bottom = false;
+    bool left = false;
+    bool right = false;
+
+    friend bool operator==(const Borders&, const Borders&) = default;
+};
+
 struct CellStyle {
     bool bold = false;
     bool italic = false;
     bool underline = false;
     bool strikethrough = false;
     bool wrap = false;             // wrap text inside the cell
+    Borders borders;
     std::string fontFamily;        // empty: the application's default font
     std::uint16_t fontSize = 0;    // points; 0: the default size. Valid values are 0 and 1 to 400.
     std::uint32_t textColor = 0x000000;
@@ -52,6 +63,7 @@ struct StylePatch {
     std::optional<bool> wrap;
     std::optional<std::string> fontFamily;
     std::optional<std::uint16_t> fontSize;
+    std::optional<Borders> borders;
 
     friend bool operator==(const StylePatch&, const StylePatch&) = default;
 };
@@ -70,6 +82,7 @@ inline CellStyle applyPatch(CellStyle style, const StylePatch& patch) {
     if (patch.wrap) style.wrap = *patch.wrap;
     if (patch.fontFamily) style.fontFamily = *patch.fontFamily;
     if (patch.fontSize) style.fontSize = *patch.fontSize;
+    if (patch.borders) style.borders = *patch.borders;
     return style;
 }
 

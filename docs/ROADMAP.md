@@ -51,14 +51,15 @@ All; insert and delete rows and columns; Go to Cell; status bar summary (FR-U12)
 Window list (FR-W03, FR-U05); Open Recent (FR-F12); Close; Save a Copy; Full Screen; Find and Find Next; Show
 Gridlines and Show Formulas; Fill Down and Fill Right; Clear Formats; backup copies before a save (FR-F10, the last
 five kept); font family and size, underline, strikethrough and wrap text (FR-S01, FR-S04, partly); column widths and
-row heights set by value (FR-S11, partly).
+row heights set by value (FR-S11, partly); thin borders on the cell edges (FR-S01, partly); hidden rows and columns,
+which the cursor skips (FR-E12).
 
 Still open. Items marked *engine* need new engine API first.
 
 | Area | Missing (PRD ref) | Notes |
 |---|---|---|
-| Borders and alignment | Borders, vertical alignment, shrink to fit, indent, text rotation, super- and subscript (FR-S01, FR-S04). | *engine*: CellStyle has none of these. |
-| Layout | Drag to resize columns and rows, and auto-fit on double-click (FR-S11). Hide and show rows and columns (FR-E12). | Typed sizes exist. Hiding needs engine support. |
+| Borders and alignment | Border width, style and colour. Vertical alignment, shrink to fit, indent, text rotation, super- and subscript (FR-S01, FR-S04). | *engine*: CellStyle has none of these. Borders are fixed thin black lines. |
+| Layout | Drag to resize columns and rows, and auto-fit on double-click (FR-S11). | Typed sizes exist. |
 | View | Zoom 10% to 400% (FR-P05). Freeze Panes. Show Headers. Dark appearance (FR-U04). Split Window. | Show Headers needs the grid to take the header size as a value. |
 | Sheets | Reorder, duplicate, hide and unhide sheets, tab colour, rename by double-click (FR-W01). | *engine*: no sheet copy or hide. |
 | Edit | Paste Special. Delete (as a separate command from Clear Contents). Find and Replace (FR-E08). | Fill, and sizes over a range, are one undo step per row or column. |
@@ -73,6 +74,6 @@ Still open. Items marked *engine* need new engine API first.
 
 | Date | Change |
 |---|---|
-| 2026-12-15 | F12 progress: text properties, column widths and row heights (engine and UI), find, windows, backups. |
+| 2026-12-15 | F12 progress: text properties, column widths and row heights, borders, hidden rows and columns, find, windows, backups. |
 | 2026-12-15 | F12 added: P1 requirements not covered by F0 to F11 (section 3). The toolbar, View, Window and Sheet menus, and Select All were added. |
 | 2026-12-15 | Fresh start. Old code and roadmap removed (kept in git history). Libraries and build configuration kept. Draft roadmap written. |

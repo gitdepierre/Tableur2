@@ -2,6 +2,7 @@
 
 #include <cstdint>
 #include <map>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -26,6 +27,8 @@ struct SheetRecord {
     std::vector<CellRecord> cells;  // row-major
     std::map<std::uint16_t, std::uint32_t> columnWidths;  // pixels; only sizes other than the default
     std::map<std::uint32_t, std::uint32_t> rowHeights;
+    std::set<std::uint16_t> hiddenColumns;
+    std::set<std::uint32_t> hiddenRows;
 };
 
 // A zip entry Tableur does not understand. It is kept byte for byte and written back on save (ADR-0011).

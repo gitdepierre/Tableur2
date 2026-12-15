@@ -1,6 +1,7 @@
 #include "grid_view.h"
 
 #include <algorithm>
+#include <map>
 
 #include <QClipboard>
 #include <QColor>
@@ -119,7 +120,26 @@ void GridView::refreshGeometry() {
     }
     const auto columns = book_->columnWidths(sheet_);
     const auto rows = book_->rowHeights(sheet_);
-    geometry_ = GridGeometry(columns ? columns.value() : std::vector<AxisSize>{}, rows ? rows.value() : std::vector<AxisSize>{});
+    // A hidden column or row has zero size; it replaces any custom size it has.
+    std::map<std::uint32_t, std::uint32_t> colSizes;
+    std::map<std::uint32_t, std::uint32_t> rowSizes;
+    if (columns) for (const AxisSize& size : columns.value()) colSizes[size.index] = size.size;
+    if (rows) for (const AxisSize& size : rows.value()) rowSizes[size.index] = size.size;
+    if (const auto hidden = book_->hiddenColumns(sheet_)) for (std::uint16_t c : hidden.value()) colSizes[c] = 0;
+    if (const auto hidden = book_->hiddenRows(sheet_)) for (std::uint32_t r : hidden.value()) rowSizes[r] = 0;
+    std::vector<AxisSize> colList;
+    std::vector<AxisSize> rowList;
+    for (const auto& [index, size] : colSizes) colList.push_back(AxisSize{index, size});
+    for (const auto& [index, size] : rowSizes) rowList.push_back(AxisSize{index, size});
+    geometry_ = GridGeometry(colList, rowList);
+}
+
+bool GridView::isColumnHidden(std::uint16_t column) const {
+    return geometry_.columnWidth(column) == 0;
+}
+
+bool GridView::isRowHidden(std::uint32_t row) const {
+    return geometry_.rowHeight(row) == 0;
 }
 
 void GridView::detach() {
@@ -157,8 +177,16 @@ std::string GridView::cellText(CellAddress at) const {
 // ---- Selection and scrolling ------------------------------------------------------------------
 
 void GridView::moveCursor(int rowStep, int columnStep, bool extend) {
-    const CellAddress target = clampedTo(static_cast<std::int64_t>(current_.row) + rowStep,
-                                         static_cast<std::int64_t>(current_.column) + columnStep);
+    CellAddress target = clampedTo(static_cast<std::int64_t>(current_.row) + rowStep,
+                                   static_cast<std::int64_t>(current_.column) + columnStep);
+    // Hidden rows and columns are skipped in the direction of the move. The bound keeps a long hidden run from
+    // stalling the key handler; the cursor then stops on the hidden cell.
+    for (int guard = 0; guard < 1000 && (isRowHidden(target.row) || isColumnHidden(target.column)); ++guard) {
+        const CellAddress next = clampedTo(static_cast<std::int64_t>(target.row) + rowStep,
+                                           static_cast<std::int64_t>(target.column) + columnStep);
+        if (next == target) break;  // at the edge of the sheet
+        target = next;
+    }
     if (extend) {
         extendSelectionTo(target);
     } else {
@@ -270,12 +298,21 @@ void GridView::paintCells(QPainter& painter, int firstColumn, int lastColumn, in
                                rect.width, rect.height);
             if (showGridlines_) painter.drawRect(screen.adjusted(0, 0, -1, -1));
 
+
             const std::size_t index = static_cast<std::size_t>((row - firstRow) * columns + (column - firstColumn));
             if (!book_ || index >= cells.size()) continue;
             const CellView& cell = cells[index];
             const CellStyle style = book_->style(cell.style);
             if (style.fillColor) painter.fillRect(screen.adjusted(1, 1, 0, 0), colourOf(*style.fillColor));
             if (contains(selected, at)) painter.fillRect(screen.adjusted(1, 1, 0, 0), kSelectionTint);
+            if (style.borders != Borders{}) {
+                painter.setPen(QPen(Qt::black, 1));
+                if (style.borders.top) painter.drawLine(screen.topLeft(), screen.topRight());
+                if (style.borders.bottom) painter.drawLine(screen.bottomLeft(), screen.bottomRight());
+                if (style.borders.left) painter.drawLine(screen.topLeft(), screen.bottomLeft());
+                if (style.borders.right) painter.drawLine(screen.topRight(), screen.bottomRight());
+                painter.setPen(kGridLine);
+            }
 
             // With Show Formulas on, a formula cell shows its formula rather than its value.
             const std::string& shown = showFormulas_ && !cell.formula.empty() ? cell.formula : cell.text;
