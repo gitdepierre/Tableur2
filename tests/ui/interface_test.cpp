@@ -405,6 +405,7 @@ TEST(File, ExportAndPrintAreInTheFileMenu) {
     EXPECT_NE(menuItem(window, "&File", "Export &Markdown..."), nullptr);
     EXPECT_NE(menuItem(window, "&File", "Export &HTML..."), nullptr);
     EXPECT_NE(menuItem(window, "&File", "Export &PDF..."), nullptr);
+    EXPECT_NE(menuItem(window, "&File", "Export &Flat ODS..."), nullptr);
     EXPECT_NE(menuItem(window, "&File", "&Print..."), nullptr);
     EXPECT_NE(menuItem(window, "&File", "Page Set&up..."), nullptr);
     EXPECT_EQ(window.failures, 0);

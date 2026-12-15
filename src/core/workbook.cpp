@@ -11,6 +11,7 @@
 #include <set>
 #include <sstream>
 #include <optional>
+#include <regex>
 #include <string_view>
 #include <utility>
 
@@ -511,7 +512,10 @@ struct Workbook::Impl : formula::Resolver {
     }
 
     // Writes the content to an ODS file. Does not change the saved state; callers decide that.
-    Result<void> writeTo(const std::filesystem::path& file) const {
+    Result<void> writeTo(const std::filesystem::path& file) const { return io::writeOds(file, document()); }
+
+    // The document as it is saved, from the current state.
+    io::DocumentRecord document() const {
         io::DocumentRecord document;
         document.preserved = preserved;
         document.properties = documentProperties;
@@ -529,7 +533,7 @@ struct Workbook::Impl : formula::Resolver {
             });
             document.sheets.push_back(std::move(record));
         }
-        return io::writeOds(file, document);
+        return document;
     }
 
     // Delivers the collected changes to every listener, then starts a new collection.
@@ -1031,6 +1035,10 @@ Result<void> Workbook::exportMarkdown(SheetId sheet, const std::filesystem::path
     return writeTextFile(file, io::formatMarkdown(displayGrid(*entry, impl_->styles)));
 }
 
+Result<void> Workbook::exportFlatOds(const std::filesystem::path& file) const {
+    return io::writeFlatOds(file, impl_->document());
+}
+
 Result<void> Workbook::exportHtml(SheetId sheet, const std::filesystem::path& file) const {
     auto html = sheetAsHtml(sheet);
     if (!html) return html.error();
@@ -1116,11 +1124,50 @@ std::string asciiLower(std::string_view text) {
 
 }  // namespace
 
+Result<std::size_t> Workbook::replaceWithRegex(SheetId sheet, std::string_view search, std::string_view replacement,
+                                               FindOptions options) {
+    const Impl::SheetEntry* entry = impl_->findSheet(sheet);
+    if (!entry) return error(EngineError::Code::NoSuchSheet, "no sheet with this id");
+    std::regex pattern;
+    try {
+        const auto flags = options.matchCase ? std::regex::ECMAScript : (std::regex::ECMAScript | std::regex::icase);
+        pattern = std::regex(std::string(search), flags);
+    } catch (const std::regex_error&) {
+        return error(EngineError::Code::InvalidFormula, "the search pattern is not a valid regular expression");
+    }
+    const std::string replacementText(replacement);
+    std::vector<Impl::Prepared> changes;
+    RangeAddress area{CellAddress{0, 0}, CellAddress{0, 0}};
+    entry->cells.forEach([&](CellAddress at, const StoredCell& cell) {
+        std::string updated;
+        if (options.wholeCell) {
+            if (!std::regex_match(cell.input, pattern)) return;
+            updated = std::regex_replace(cell.input, pattern, replacementText, std::regex_constants::format_first_only);
+        } else {
+            if (!std::regex_search(cell.input, pattern)) return;
+            updated = std::regex_replace(cell.input, pattern, replacementText);
+        }
+        if (updated == cell.input) return;
+        auto built = buildCell(updated, 0, 0);
+        if (!built) return;  // a replacement that makes an invalid formula leaves the cell as it was
+        changes.push_back(Impl::Prepared{at, std::move(built).value(), std::nullopt});
+        area.first.row = std::min(area.first.row, at.row);
+        area.first.column = std::min(area.first.column, at.column);
+        area.last.row = std::max(area.last.row, at.row);
+        area.last.column = std::max(area.last.column, at.column);
+    });
+    if (changes.empty()) return std::size_t{0};
+    const std::size_t count = changes.size();
+    impl_->commit(sheet, std::move(changes), area);
+    return count;
+}
+
 Result<std::size_t> Workbook::replaceAll(SheetId sheet, std::string_view search, std::string_view replacement, FindOptions options) {
     const Impl::SheetEntry* entry = impl_->findSheet(sheet);
     if (!entry) return error(EngineError::Code::NoSuchSheet, "no sheet with this id");
     if (search.empty()) return std::size_t{0};
 
+    if (options.regex) return replaceWithRegex(sheet, search, replacement, options);
     const auto fold = [&](std::string_view text) { return options.matchCase ? std::string(text) : asciiLower(text); };
     const std::string needle = fold(search);
     std::vector<Impl::Prepared> changes;

@@ -61,8 +61,8 @@ Still open. Items marked *engine* need new engine API first.
 | Borders and alignment | Border width, style and colour. Shrink to fit, indent, text rotation, super- and subscript (FR-S01, FR-S04). | *engine*: CellStyle has none of these. Borders are fixed thin black lines. |
 | View | Freeze Panes. Show Headers. Dark appearance (FR-U04). Split Window. | Show Headers needs the grid to take the header size as a value. |
 | Sheets | Tab colour (FR-W01). | |
-| Edit | Delete as a command separate from Clear Contents (FR-U03). Paste Special transposed (FR-E06). Find and replace with regular expressions (FR-E08). | Paste Special values, formulas and formats, and find and replace with match case and whole cell, are done. Fill and sizes over a range are one undo step per row or column. |
-| Export and print | Export to Flat ODS (FR-U02). Page headers and footers, and print options other than the system dialog. | PDF, HTML, Markdown, Print and Page Setup are done, one sheet at a time. |
+| Edit | Delete as a command separate from Clear Contents (FR-U03). Paste Special transposed (FR-E06). | Paste Special values, formulas and formats, and find and replace with match case and whole cell, are done. Fill and sizes over a range are one undo step per row or column. |
+| Export and print | Page headers and footers, and print options other than the system dialog. | PDF, HTML, Markdown and Flat ODS are done. Print and Page Setup are done, one sheet at a time for text exports; the flat ODS export covers the whole workbook. |
 | Input | Times, and locale-aware number input (FR-E01). | Dates are done: typed yyyy-mm-dd dates are stored as day serials, and Format > Date shows them. Other date patterns are not read. |
 | Files | Warning for a newer or partly supported file (FR-F13, FR-F14). | |
 | Formulas | The full core function set (FR-M05) is not confirmed in the UI. | Check |
@@ -72,6 +72,7 @@ Still open. Items marked *engine* need new engine API first.
 
 | Date | Change |
 |---|---|
+| 2026-12-15 | F12 progress: regular expressions in find and replace; flat ODS export.
 | 2026-12-15 | F12 progress: Preferences for backup count and recovery interval.
 | 2026-12-15 | F12 progress: dates (typed yyyy-mm-dd input and Date format).
 | 2026-12-15 | F12 progress: document properties (title, author, description).

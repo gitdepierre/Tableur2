@@ -3,6 +3,7 @@
 #include <pugixml.hpp>
 
 #include <algorithm>
+#include <fstream>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
@@ -403,6 +404,47 @@ Result<void> writeOds(const std::filesystem::path& file, const DocumentRecord& d
 
     return replaceFileAtomically(file, [&](const std::filesystem::path& temporary) {
         return writeZip(temporary, entries);
+    });
+}
+
+// A flat ODS is one XML file holding what the package holds in separate parts (ODF 1.2, Part 3).
+Result<void> writeFlatOds(const std::filesystem::path& file, const DocumentRecord& document) {
+    pugi::xml_document content;
+    content.load_string(contentXml(document).c_str());
+    pugi::xml_document styles;
+    styles.load_string(stylesXml().c_str());
+    pugi::xml_document meta;
+    meta.load_string(metaXml(document.properties).c_str());
+
+    pugi::xml_document flat;
+    pugi::xml_node declaration = flat.append_child(pugi::node_declaration);
+    declaration.append_attribute("version") = "1.0";
+    declaration.append_attribute("encoding") = "UTF-8";
+    pugi::xml_node root = flat.append_child("office:document");
+    // The namespace declarations of the content part are the ones the whole file needs.
+    for (pugi::xml_attribute attribute : content.child("office:document-content").attributes()) {
+        root.append_attribute(attribute.name()) = attribute.value();
+    }
+    root.append_attribute("office:version") = kOdfVersion;
+    root.append_attribute("office:mimetype") = kMimeType;
+
+    root.append_copy(meta.child("office:document-meta").child("office:meta"));
+    root.append_copy(styles.child("office:document-styles").child("office:styles"));
+    // Automatic styles of the styles part and the content part are merged under one element.
+    pugi::xml_node automatic = root.append_child("office:automatic-styles");
+    for (pugi::xml_node part : {styles.child("office:document-styles").child("office:automatic-styles"),
+                                content.child("office:document-content").child("office:automatic-styles")}) {
+        for (pugi::xml_node style : part.children()) automatic.append_copy(style);
+    }
+    root.append_copy(content.child("office:document-content").child("office:body"));
+
+    return replaceFileAtomically(file, [&](const std::filesystem::path& temporary) -> Result<void> {
+        std::ofstream out(temporary, std::ios::binary | std::ios::trunc);
+        if (!out) return EngineError{EngineError::Code::IoFailed, "cannot write the file"};
+        flat.save(out, "  ", pugi::format_default, pugi::encoding_utf8);
+        out.close();
+        if (!out) return EngineError{EngineError::Code::IoFailed, "cannot write the file"};
+        return {};
     });
 }
 

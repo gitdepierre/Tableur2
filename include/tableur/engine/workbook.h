@@ -85,6 +85,9 @@ enum class PasteMode { All, Values, Formulas, Formats };
 struct FindOptions {
     bool matchCase = false;   // ASCII letters are compared exactly when true
     bool wholeCell = false;   // a cell matches only when its whole input equals the search text
+    // The search is an ECMAScript regular expression, and the replacement may use $1 and $& (FR-E08). An invalid
+    // pattern fails with InvalidFormula. Ignored by find, which searches plain text.
+    bool regex = false;
 };
 
 struct ClipboardPayload {
@@ -173,6 +176,8 @@ public:
     // Replaces text in every cell's input, including formulas (FR-E08). Returns the number of cells changed.
     // One undo step. An empty search text changes nothing.
     Result<std::size_t> replaceAll(SheetId sheet, std::string_view search, std::string_view replacement, FindOptions options);
+    // The regular-expression form of replaceAll, used when FindOptions::regex is set.
+    Result<std::size_t> replaceWithRegex(SheetId sheet, std::string_view search, std::string_view replacement, FindOptions options);
     Result<void> pasteText(SheetId sheet, CellAddress at, const std::string& text);
     Result<void> clearRange(SheetId sheet, RangeAddress area);
 
@@ -200,6 +205,8 @@ public:
     enum class ExportFormat { Markdown, Html };
     Result<void> exportMarkdown(SheetId sheet, const std::filesystem::path& file) const;
     Result<void> exportHtml(SheetId sheet, const std::filesystem::path& file) const;
+    // The whole workbook as a flat ODS (one XML file, FR-U02). Undo and saved state are not affected.
+    Result<void> exportFlatOds(const std::filesystem::path& file) const;
     Result<std::string> sheetAsHtml(SheetId sheet) const;
 
     // Saving and recovery (FR-F03, FR-F11). Save writes atomically. A recovery copy is written

@@ -192,8 +192,10 @@ after the call; it does not read the engine again to find what changed.
   `Formats` keeps the destination's content and pastes the formatting. Transposing is not done yet.
 - `ClipboardCell.valueInput` holds the value for `Values`. Formula results are the shown text, so number formats apply.
 - `replaceAll(sheet, search, replacement, FindOptions)` replaces text in each cell's input, formulas included. Options:
-  `matchCase` and `wholeCell`. It returns the number of cells changed and is one undo step. Regular expressions are
-  not supported.
+  `matchCase`, `wholeCell` and `regex`. With `regex` the search is an ECMAScript pattern and the replacement may use
+  `$1` and `$&`; an invalid pattern fails with `InvalidFormula`. It returns the number of cells changed and is one undo
+  step.
+- `exportFlatOds(file)` writes the whole workbook as one flat ODS XML file (.fods). It does not change the saved state.
 
 ### Text exports (F12)
 
@@ -273,6 +275,7 @@ Adopted:
 |---|---|---|
 | 2026-12-15 | Draft created from ADR-0018. | Owner (ADR-0018 validated) |
 | 2026-12-15 | API review rule (section 9) approved. | Owner |
+| 2026-12-15 | F12 (regex find, flat ODS): `FindOptions::regex`, `exportFlatOds`. Additive. | Pending owner review (additive) |
 | 2026-12-15 | F12 (dates): `NumberFormatKind::Date`, typed ISO dates stored as serials, `dates::parseIsoDate`, `dates::formatIsoDate`. Additive. | Pending owner review (additive) |
 | 2026-12-15 | F12 (document properties): `DocumentProperties`, `properties`, `setProperties`. Saved in meta.xml. Additive. | Pending owner review (additive) |
 | 2026-12-15 | F12 (text exports): `exportMarkdown`, `exportHtml`, `sheetAsHtml`, `ExportFormat`. Additive. | Pending owner review (additive) |

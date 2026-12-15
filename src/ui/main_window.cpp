@@ -143,6 +143,16 @@ MainWindow::MainWindow(QWidget* parent)
         exportTextFile(tr("Export HTML"), tr("HTML (*.html *.htm)"), ".html", Workbook::ExportFormat::Html);
     });
     addCommand(file, tr("Export &PDF..."), QKeySequence(), [this] { exportPdf(); });
+    addCommand(file, tr("Export &Flat ODS..."), QKeySequence(), [this] {
+        if (!session_->workbook()) return;
+        if (grid_->isEditing() && !grid_->commitEdit()) return;
+        QString target = QFileDialog::getSaveFileName(this, tr("Export Flat ODS"), QString(), tr("Flat ODS (*.fods)"));
+        if (target.isEmpty()) return;
+        if (!target.endsWith(".fods", Qt::CaseInsensitive)) target += ".fods";
+        if (auto written = session_->workbook()->exportFlatOds(std::filesystem::path(target.toUtf8().toStdString())); !written) {
+            reportError(tr("Export %1").arg(target), written.error());
+        }
+    });
     file->addSeparator();
     addCommand(file, tr("Page Set&up..."), QKeySequence(), [this] { pageSetup(); });
     addCommand(file, tr("Document &Properties..."), QKeySequence(), [this] { documentProperties(); });
@@ -1215,10 +1225,13 @@ void MainWindow::findReplaceCommand() {
     matchCase->setObjectName("matchCase");
     auto* wholeCell = new QCheckBox(tr("Whole &cell"));
     wholeCell->setObjectName("wholeCell");
+    auto* regex = new QCheckBox(tr("Regular &expression"));
+    regex->setObjectName("regex");
     form->addRow(tr("Find:"), find);
     form->addRow(tr("Replace with:"), replace);
     form->addRow(matchCase);
     form->addRow(wholeCell);
+    form->addRow(regex);
     auto* buttons = new QDialogButtonBox(QDialogButtonBox::Close);
     auto* replaceAll = buttons->addButton(tr("Replace &All"), QDialogButtonBox::ActionRole);
     form->addRow(buttons);
@@ -1226,6 +1239,7 @@ void MainWindow::findReplaceCommand() {
         FindOptions options;
         options.matchCase = matchCase->isChecked();
         options.wholeCell = wholeCell->isChecked();
+        options.regex = regex->isChecked();
         replaceEverywhere(find->text(), replace->text(), options);
         findText_ = find->text();
     });

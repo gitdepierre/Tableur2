@@ -223,6 +223,40 @@ TEST(Dates, DateFormatSurvivesASave) {
     fs::remove_all(folder, ec);
 }
 
+TEST(FindReplace, RegexReplacesWithGroupsAndRejectsBadPatterns) {
+    Workbook book = Workbook::create().value();
+    const SheetId sheet = book.sheets().front().id;
+    ASSERT_TRUE(book.setCell(sheet, CellAddress{0, 0}, "order 12").ok());
+    ASSERT_TRUE(book.setCell(sheet, CellAddress{1, 0}, "order 7").ok());
+    FindOptions regex;
+    regex.regex = true;
+    EXPECT_EQ(book.replaceAll(sheet, "order (\\d+)", "item $1", regex).value(), 2u);
+    EXPECT_EQ(book.cell(sheet, CellAddress{0, 0}).value().input, "item 12");
+    EXPECT_EQ(book.cell(sheet, CellAddress{1, 0}).value().input, "item 7");
+    EXPECT_EQ(book.replaceAll(sheet, "(unclosed", "x", regex).error().code, EngineError::Code::InvalidFormula);
+}
+
+TEST(Export, FlatOdsIsOneXmlFileWithTheSheetContent) {
+    Workbook book = Workbook::create().value();
+    const SheetId sheet = book.sheets().front().id;
+    ASSERT_TRUE(book.setCell(sheet, CellAddress{0, 0}, "hello").ok());
+    ASSERT_TRUE(book.setProperties(Workbook::DocumentProperties{"Flat", "", ""}).ok());
+    static std::atomic<int> counter{0};
+    const fs::path folder = fs::temp_directory_path() / ("tableur-fods-" + std::to_string(::getpid()) + "-" + std::to_string(counter++));
+    fs::create_directories(folder);
+    ASSERT_TRUE(book.exportFlatOds(folder / "out.fods").ok());
+    std::ifstream in(folder / "out.fods");
+    const std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    EXPECT_EQ(text.rfind("<?xml", 0), 0u);
+    EXPECT_NE(text.find("<office:document "), std::string::npos);
+    EXPECT_NE(text.find("application/vnd.oasis.opendocument.spreadsheet"), std::string::npos);
+    EXPECT_NE(text.find("<dc:title>Flat</dc:title>"), std::string::npos);
+    EXPECT_NE(text.find("table:table table:name=\"Sheet1\""), std::string::npos);
+    EXPECT_NE(text.find("hello"), std::string::npos);
+    std::error_code ec;
+    fs::remove_all(folder, ec);
+}
+
 TEST(Fit, ListsTheFilledRowsAndColumns) {
     Workbook book = Workbook::create().value();
     const SheetId sheet = book.sheets().front().id;
