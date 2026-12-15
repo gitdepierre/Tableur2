@@ -1,5 +1,8 @@
 # Engine library (ADR-0008, ADR-0018). Standard C++20 only: no Qt.
 add_library(tableur_core STATIC
+    address.cpp
+    error.cpp
+    value.cpp
     version.cpp
 )
 
