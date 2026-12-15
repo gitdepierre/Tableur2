@@ -9,6 +9,8 @@
 #include <QDialog>
 #include <QPageSetupDialog>
 #include <QPrintDialog>
+#include <QPainter>
+#include <QPixmap>
 #include <QPrinter>
 #include <QTextDocument>
 #include <memory>
@@ -426,6 +428,8 @@ MainWindow::MainWindow(QWidget* parent)
     toolbar_->addAction(labelled(alignCentre, tr("Centre")));
     toolbar_->addAction(labelled(alignRight, tr("Right")));
     toolbar_->addSeparator();
+    textColourAction_ = textColour;
+    fillColourAction_ = fillColour;
     toolbar_->addAction(labelled(textColour, tr("A")));
     toolbar_->addAction(labelled(fillColour, tr("Fill")));
     toolbar_->addSeparator();
@@ -860,6 +864,37 @@ void MainWindow::formatSelection(const StylePatch& patch) {
     if (auto formatted = session_->workbook()->formatRange(currentSheet_, grid_->selection(), patch); !formatted) {
         reportError(tr("Format"), formatted.error());
     }
+    updateColourSwatches();
+}
+
+// A small bar in the given colour, drawn under a toolbar label. A missing colour is a bar outlined in grey.
+static QIcon colourSwatch(std::optional<QColor> colour) {
+    QPixmap pixmap(16, 16);
+    pixmap.fill(Qt::transparent);
+    QPainter painter(&pixmap);
+    const QRect bar(1, 11, 14, 4);
+    if (colour) {
+        painter.fillRect(bar, *colour);
+    } else {
+        painter.setPen(Qt::gray);
+        painter.drawRect(bar);
+    }
+    return QIcon(pixmap);
+}
+
+void MainWindow::updateColourSwatches() {
+    if (!textColourAction_ || !fillColourAction_) return;
+    const CellStyle style = activeStyle();
+    // Text colour 0 is the automatic colour, which is black in light cells.
+    textColourAction_->setIcon(colourSwatch(QColor(static_cast<int>((style.textColor >> 16) & 0xff),
+                                                   static_cast<int>((style.textColor >> 8) & 0xff),
+                                                   static_cast<int>(style.textColor & 0xff))));
+    std::optional<QColor> fill;
+    if (style.fillColor) {
+        fill = QColor(static_cast<int>((*style.fillColor >> 16) & 0xff), static_cast<int>((*style.fillColor >> 8) & 0xff),
+                      static_cast<int>(*style.fillColor & 0xff));
+    }
+    fillColourAction_->setIcon(colourSwatch(fill));
 }
 
 CellStyle MainWindow::activeStyle() const {
@@ -1417,6 +1452,7 @@ void MainWindow::updateCommands() {
 
 // The formula bar shows what the cell holds, unless the cell is being edited (then the editor's text is shown).
 void MainWindow::updateFormulaBar() {
+    updateColourSwatches();
     const CellAddress at = grid_->currentCell();
     const RangeAddress area = grid_->selection();
     QString name = QString::fromStdString(toA1(area.first));

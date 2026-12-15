@@ -27,6 +27,9 @@ class QuietWindow : public MainWindow {
 public:
     int failures = 0;
 
+    // The colour at the swatch's centre for a toolbar colour action.
+    QColor toolbarIconPixel(QAction* action) const { return action->icon().pixmap(16, 16).toImage().pixelColor(8, 13); }
+
     // The number of visible sheet tabs.
     int sheetTabCount() const { return findChild<QTabBar*>("sheetTabs")->count(); }
 
@@ -457,6 +460,25 @@ TEST(Colours, AutomaticTextColourClearsTheExplicitColour) {
     const CellStyle style = window.session()->workbook()->style(
         window.session()->workbook()->cell(sheet, CellAddress{0, 0}).value().style);
     EXPECT_EQ(style.textColor, 0u);
+    EXPECT_EQ(window.failures, 0);
+}
+
+TEST(Colours, ToolbarSwatchesShowTheActiveCellColours) {
+    QuietWindow window;
+    window.show();
+    Workbook* book = window.session()->workbook();
+    const SheetId sheet = book->sheets().front().id;
+    StylePatch patch;
+    patch.fillColor = 0x336699;
+    patch.textColor = 0xCC2200;
+    ASSERT_TRUE(book->formatRange(sheet, RangeAddress{CellAddress{0, 0}, CellAddress{0, 0}}, patch).ok());
+    window.grid()->setCurrentCell(CellAddress{0, 0});  // refreshes the swatches, as moving the cursor does
+    QAction* fill = menuItem(window, "F&ormat", "&Background Colour...");
+    QAction* textAction = menuItem(window, "F&ormat", "&Text Colour...");
+    ASSERT_NE(fill, nullptr);
+    ASSERT_NE(textAction, nullptr);
+    EXPECT_EQ(window.toolbarIconPixel(textAction), QColor(0xCC, 0x22, 0x00));
+    EXPECT_EQ(window.toolbarIconPixel(fill), QColor(0x33, 0x66, 0x99));
     EXPECT_EQ(window.failures, 0);
 }
 

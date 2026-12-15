@@ -126,6 +126,10 @@ private:
     bool confirmDiscardChanges();
     void showSheet(SheetId sheet);
     CellStyle activeStyle() const;
+    // Shows the text and fill colours of the active cell as bars under the toolbar's colour buttons.
+    void updateColourSwatches();
+    QAction* textColourAction_ = nullptr;
+    QAction* fillColourAction_ = nullptr;
     void offerRecovery();
     void autosave();
     void refreshSheets();

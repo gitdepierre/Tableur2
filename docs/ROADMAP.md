@@ -72,6 +72,7 @@ Still open. Items marked *engine* need new engine API first.
 
 | Date | Change |
 |---|---|
+| 2026-12-15 | F12 progress: toolbar colour swatches show the active cell's text and fill colours.
 | 2026-12-15 | F12 progress: gridline colour (View), automatic text colour (Format).
 | 2026-12-15 | F12 progress: View > Dark Appearance (grid colours only; the menus and toolbar keep the system look).
 | 2026-12-15 | F12 progress: View > Show Headers.
