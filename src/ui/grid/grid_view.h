@@ -57,6 +57,11 @@ public:
     void selectAll();
     // View options (FR-U04). Formulas are shown instead of values; gridlines can be hidden.
     void setShowGridlines(bool show);
+    // Zoom from 10% to 400% (FR-P05). The grid is painted scaled; positions are converted back for mouse input.
+    static constexpr double kMinZoom = 0.1;
+    static constexpr double kMaxZoom = 4.0;
+    void setZoom(double zoom);
+    double zoom() const { return zoom_; }
     // The width of a column on screen, in pixels at 100% zoom.
     int columnPixelWidth(std::uint16_t column) const { return geometry_.columnWidth(column); }
     void setShowFormulas(bool show);
@@ -65,6 +70,7 @@ public:
 
 signals:
     void currentCellChanged(CellAddress at);
+    void zoomChanged(double zoom);
     void editTextChanged(const QString& text);
     // A command the engine refused. The window shows it.
     void commandFailed(const QString& action, const tableur::EngineError& error);
@@ -84,6 +90,9 @@ protected:
 
 private:
     void updateScrollBars();
+    // Mouse positions in grid units, which are independent of the zoom factor.
+    QPoint gridPoint(const QPointF& position) const;
+    double zoom_ = 1.0;
     void ensureVisible(CellAddress at);
     void moveCursor(int rowStep, int columnStep, bool extend);
     void extendSelectionTo(CellAddress at);

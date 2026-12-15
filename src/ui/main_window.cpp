@@ -311,6 +311,18 @@ MainWindow::MainWindow(QWidget* parent)
     gridlinesAction->setCheckable(true);
     gridlinesAction->setChecked(true);
     connect(gridlinesAction, &QAction::toggled, this, [this](bool shown) { grid_->setShowGridlines(shown); });
+    view->addSeparator();
+    // Zoom steps follow the usual spreadsheet levels; the status bar shows the current zoom.
+    const auto zoomBy = [this](double factor) { grid_->setZoom(grid_->zoom() * factor); };
+    QAction* zoomIn = view->addAction(tr("Zoom &In"));
+    zoomIn->setShortcut(QKeySequence::ZoomIn);
+    connect(zoomIn, &QAction::triggered, this, [zoomBy] { zoomBy(1.25); });
+    QAction* zoomOut = view->addAction(tr("Zoom &Out"));
+    zoomOut->setShortcut(QKeySequence::ZoomOut);
+    connect(zoomOut, &QAction::triggered, this, [zoomBy] { zoomBy(0.8); });
+    QAction* actualSize = view->addAction(tr("&Actual Size"));
+    actualSize->setShortcut(Qt::CTRL | Qt::Key_0);
+    connect(actualSize, &QAction::triggered, this, [this] { grid_->setZoom(1.0); });
     QAction* formulasAction = view->addAction(tr("Show &Formulas"));
     formulasAction->setCheckable(true);
     connect(formulasAction, &QAction::toggled, this, [this](bool shown) { grid_->setShowFormulas(shown); });
@@ -388,6 +400,13 @@ MainWindow::MainWindow(QWidget* parent)
     selectionSummary_ = new QLabel;
     selectionSummary_->setObjectName("selectionSummary");
     statusBar()->addPermanentWidget(selectionSummary_);
+    zoomLabel_ = new QLabel;
+    zoomLabel_->setObjectName("zoomLevel");
+    statusBar()->addPermanentWidget(zoomLabel_);
+    connect(grid_, &GridView::zoomChanged, this, [this](double zoom) {
+        zoomLabel_->setText(tr("%1%").arg(std::lround(zoom * 100)));
+    });
+    zoomLabel_->setText(tr("100%"));
 
     connect(tabs_, &QTabBar::currentChanged, this, [this](int index) {
         if (index >= 0) showSheet(SheetId{tabs_->tabData(index).toUInt()});

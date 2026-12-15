@@ -130,6 +130,7 @@ private:
     QWidget* formulaRow_ = nullptr;
     QAction* statusBarAction_ = nullptr;
     QLabel* selectionSummary_ = nullptr;
+    QLabel* zoomLabel_ = nullptr;
     QString findText_;
     QFontComboBox* fontFamilyBox_ = nullptr;
     QComboBox* fontSizeBox_ = nullptr;

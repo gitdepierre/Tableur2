@@ -352,6 +352,20 @@ TEST(Layout, DoubleClickingAColumnEdgeFitsTheColumnToItsText) {
     EXPECT_EQ(window.failures, 0);
 }
 
+TEST(View, ZoomScalesTheGridAndTheStatusBarShowsIt) {
+    QuietWindow window;
+    window.show();
+    window.grid()->setZoom(2.0);
+    EXPECT_EQ(window.findChild<QLabel*>("zoomLevel")->text(), "200%");
+    const int size = window.grid()->columnPixelWidth(1);
+    EXPECT_EQ(size, GridGeometry::kCellWidth);  // grid units do not change with zoom
+    window.grid()->setZoom(0.0);                 // clamped to the minimum
+    EXPECT_DOUBLE_EQ(window.grid()->zoom(), GridView::kMinZoom);
+    menuItem(window, "&View", "&Actual Size")->trigger();
+    EXPECT_DOUBLE_EQ(window.grid()->zoom(), 1.0);
+    EXPECT_EQ(window.failures, 0);
+}
+
 TEST(Window, MinimiseAndZoomAreInTheWindowMenu) {
     QuietWindow window;
     // The Window menu is built when it opens, so open it first.
