@@ -3,14 +3,14 @@
 #include <pugixml.hpp>
 
 #include <algorithm>
-#include <atomic>
 #include <cstdio>
 #include <cstdlib>
 #include <iterator>
+#include <map>
 #include <optional>
+#include <set>
 #include <sstream>
 #include <string>
-#include <system_error>
 #include <utility>
 
 #include "../cell_input.h"
@@ -30,6 +30,7 @@ constexpr const char* kTable = "urn:oasis:names:tc:opendocument:xmlns:table:1.0"
 constexpr const char* kText = "urn:oasis:names:tc:opendocument:xmlns:text:1.0";
 constexpr const char* kStyle = "urn:oasis:names:tc:opendocument:xmlns:style:1.0";
 constexpr const char* kFo = "urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0";
+constexpr const char* kNumber = "urn:oasis:names:tc:opendocument:xmlns:datastyle:1.0";
 constexpr const char* kManifest = "urn:oasis:names:tc:opendocument:xmlns:manifest:1.0";
 constexpr const char* kMeta = "urn:oasis:names:tc:opendocument:xmlns:meta:1.0";
 constexpr const char* kOf = "urn:oasis:names:tc:opendocument:xmlns:of:1.2";
@@ -52,6 +53,12 @@ std::string formatDouble(double value) {
     return buffer;
 }
 
+std::string hexColour(std::uint32_t rgb) {
+    char buffer[8];
+    std::snprintf(buffer, sizeof buffer, "#%06x", rgb);
+    return buffer;
+}
+
 // ---- Writing ----------------------------------------------------------------------------------
 
 void writeEmptyCells(pugi::xml_node row, std::uint32_t count) {
@@ -61,15 +68,23 @@ void writeEmptyCells(pugi::xml_node row, std::uint32_t count) {
     }
 }
 
+// Style names are derived from the style index, which is unique within the file.
+std::string cellStyleName(std::uint32_t index) { return "ce" + std::to_string(index); }
+std::string dataStyleName(std::uint32_t index) { return "N" + std::to_string(index); }
+
 void writeCell(pugi::xml_node row, const CellRecord& record) {
     pugi::xml_node cell = row.append_child("table:table-cell");
+    if (record.styleIndex != 0) {
+        cell.append_attribute("table:style-name") = cellStyleName(record.styleIndex).c_str();
+    }
     if (record.formula) {
         cell.append_attribute("table:formula") =
             ("of:=" + formula::printFormula(*record.formula, formula::Syntax::OpenFormula)).c_str();
     }
 
-    std::string text = displayText(record.value);
     switch (record.value.kind()) {
+        case CellKind::Empty:
+            return;  // a styled cell with no content
         case CellKind::Number:
             cell.append_attribute("office:value-type") = "float";
             cell.append_attribute("office:value") = formatDouble(*record.value.asNumber()).c_str();
@@ -80,16 +95,13 @@ void writeCell(pugi::xml_node row, const CellRecord& record) {
             break;
         case CellKind::Text:
         case CellKind::Error:
-        case CellKind::Empty:
             // Error results are stored as text, as LibreOffice does.
             cell.append_attribute("office:value-type") = "string";
             break;
     }
-    if (!text.empty() || record.value.kind() == CellKind::Text) {
-        cell.append_child("text:p").append_child(pugi::node_pcdata).set_value(text.c_str());
-    } else {
-        cell.append_child("text:p");
-    }
+    // Numbers, booleans and errors are shown from their values, so the text is kept for readers that
+    // do not recalculate.
+    cell.append_child("text:p").append_child(pugi::node_pcdata).set_value(displayText(record.value).c_str());
 }
 
 // Writes rows and cells, compressing runs of empty rows and columns with the repeat attributes.
@@ -116,6 +128,65 @@ void writeSheetContent(pugi::xml_node table, const std::vector<CellRecord>& cell
     }
 }
 
+// Number formats are data styles. Fixed decimals use number:number, percentages add a percent sign.
+void writeDataStyle(pugi::xml_node automatic, const NumberFormat& format, std::uint32_t index) {
+    if (format.kind == NumberFormatKind::General) return;
+    const std::string decimals = std::to_string(format.decimals);
+    if (format.kind == NumberFormatKind::Fixed) {
+        pugi::xml_node style = automatic.append_child("number:number-style");
+        style.append_attribute("style:name") = dataStyleName(index).c_str();
+        pugi::xml_node number = style.append_child("number:number");
+        number.append_attribute("number:decimal-places") = decimals.c_str();
+        number.append_attribute("number:min-decimal-places") = decimals.c_str();
+        if (format.grouping) number.append_attribute("number:grouping") = "true";
+    } else {
+        pugi::xml_node style = automatic.append_child("number:percentage-style");
+        style.append_attribute("style:name") = dataStyleName(index).c_str();
+        pugi::xml_node number = style.append_child("number:number");
+        number.append_attribute("number:decimal-places") = decimals.c_str();
+        number.append_attribute("number:min-decimal-places") = decimals.c_str();
+        style.append_child("number:text").append_child(pugi::node_pcdata).set_value("%");
+    }
+}
+
+// One automatic style per used style index, with its properties and number format.
+void writeAutomaticStyles(pugi::xml_node automatic, const DocumentRecord& document) {
+    std::set<std::uint32_t> used;
+    for (const SheetRecord& sheet : document.sheets) {
+        for (const CellRecord& cell : sheet.cells) {
+            if (cell.styleIndex != 0 && cell.styleIndex < document.styles.size()) used.insert(cell.styleIndex);
+        }
+    }
+
+    for (std::uint32_t index : used) {
+        const CellStyle& style = document.styles[index];
+        if (style.number.kind != NumberFormatKind::General) writeDataStyle(automatic, style.number, index);
+
+        pugi::xml_node node = automatic.append_child("style:style");
+        node.append_attribute("style:name") = cellStyleName(index).c_str();
+        node.append_attribute("style:family") = "table-cell";
+        if (style.number.kind != NumberFormatKind::General) {
+            node.append_attribute("style:data-style-name") = dataStyleName(index).c_str();
+        }
+        if (style.fillColor) {
+            node.append_child("style:table-cell-properties")
+                .append_attribute("fo:background-color") = hexColour(*style.fillColor).c_str();
+        }
+        if (style.bold || style.italic || style.textColor != 0) {
+            pugi::xml_node text = node.append_child("style:text-properties");
+            if (style.bold) text.append_attribute("fo:font-weight") = "bold";
+            if (style.italic) text.append_attribute("fo:font-style") = "italic";
+            if (style.textColor != 0) text.append_attribute("fo:color") = hexColour(style.textColor).c_str();
+        }
+        if (style.align != HorizontalAlign::General) {
+            const char* value = style.align == HorizontalAlign::Left     ? "start"
+                                : style.align == HorizontalAlign::Center ? "center"
+                                                                         : "end";
+            node.append_child("style:paragraph-properties").append_attribute("fo:text-align") = value;
+        }
+    }
+}
+
 std::string contentXml(const DocumentRecord& document) {
     pugi::xml_document xml;
     pugi::xml_node root = xml.append_child("office:document-content");
@@ -124,9 +195,10 @@ std::string contentXml(const DocumentRecord& document) {
     root.append_attribute("xmlns:text") = kText;
     root.append_attribute("xmlns:style") = kStyle;
     root.append_attribute("xmlns:fo") = kFo;
+    root.append_attribute("xmlns:number") = kNumber;
     root.append_attribute("xmlns:of") = kOf;
     root.append_attribute("office:version") = kOdfVersion;
-    root.append_child("office:automatic-styles");
+    writeAutomaticStyles(root.append_child("office:automatic-styles"), document);
 
     pugi::xml_node spreadsheet = root.append_child("office:body").append_child("office:spreadsheet");
     for (const SheetRecord& sheet : document.sheets) {
@@ -216,14 +288,15 @@ bool isNewerThanSupported(const std::string& version) {
 // Text of a paragraph or cell, with spaces, tabs and line breaks as ODF writes them.
 void collectText(pugi::xml_node node, std::string& out) {
     for (pugi::xml_node child : node.children()) {
+        const std::string name = child.name();
         if (child.type() == pugi::node_pcdata || child.type() == pugi::node_cdata) {
             out += child.value();
-        } else if (std::string(child.name()) == "text:s") {
+        } else if (name == "text:s") {
             const std::string count = child.attribute("text:c").value();
             out.append(count.empty() ? 1 : static_cast<std::size_t>(std::strtoul(count.c_str(), nullptr, 10)), ' ');
-        } else if (std::string(child.name()) == "text:tab") {
+        } else if (name == "text:tab") {
             out += '\t';
-        } else if (std::string(child.name()) == "text:line-break") {
+        } else if (name == "text:line-break") {
             out += '\n';
         } else {
             collectText(child, out);
@@ -245,14 +318,13 @@ std::string cellText(pugi::xml_node cell) {
     return text;
 }
 
-// Serial number for an ODF date or time value such as "2026-12-15" or "PT12H30M00S".
+// Serial number for an ODF date or time value such as "2026-12-15", "2026-12-15T12:30:00" or "PT12H30M00S".
 std::optional<double> dateValue(const std::string& text) {
     long year = 0;
     unsigned month = 0;
     unsigned day = 0;
-    double serial = 0.0;
     if (std::sscanf(text.c_str(), "%ld-%u-%u", &year, &month, &day) == 3) {
-        serial = dates::serialFromDate(year, month, day);
+        double serial = dates::serialFromDate(year, month, day);
         const auto t = text.find('T');
         if (t != std::string::npos) {
             unsigned hour = 0, minute = 0;
@@ -271,10 +343,87 @@ std::optional<double> dateValue(const std::string& text) {
     return std::nullopt;
 }
 
+std::optional<std::uint32_t> parseHexColour(const char* text) {
+    if (text[0] != '#' || std::char_traits<char>::length(text) != 7) return std::nullopt;
+    char* end = nullptr;
+    const unsigned long value = std::strtoul(text + 1, &end, 16);
+    if (*end != '\0') return std::nullopt;
+    return static_cast<std::uint32_t>(value);
+}
+
+// The styles of a file's automatic styles section, resolved by name into the document's style list.
+class StyleTable {
+public:
+    StyleTable(pugi::xml_node automatic, std::vector<CellStyle>& styles) : styles_(styles) {
+        // Number formats first, because cell styles refer to them.
+        for (pugi::xml_node node : automatic.children()) {
+            const std::string name = node.name();
+            const std::string styleName = node.attribute("style:name").value();
+            if (name == "number:number-style" || name == "number:percentage-style") {
+                dataStyles_[styleName] = readNumberFormat(node, name == "number:percentage-style");
+            }
+        }
+        for (pugi::xml_node node : automatic.children("style:style")) {
+            if (std::string(node.attribute("style:family").value()) != "table-cell") continue;
+            cellStyles_[node.attribute("style:name").value()] = readCellStyle(node);
+        }
+    }
+
+    // Index of the named style in the document's style list; 0 for the default or an unknown name.
+    std::uint32_t indexOf(const char* name) {
+        if (!*name) return 0;
+        const auto found = cellStyles_.find(name);
+        if (found == cellStyles_.end()) return 0;
+        const CellStyle& style = found->second;
+        if (style == CellStyle{}) return 0;
+        for (std::size_t i = 1; i < styles_.size(); ++i) {
+            if (styles_[i] == style) return static_cast<std::uint32_t>(i);
+        }
+        styles_.push_back(style);
+        return static_cast<std::uint32_t>(styles_.size() - 1);
+    }
+
+private:
+    static NumberFormat readNumberFormat(pugi::xml_node node, bool percent) {
+        NumberFormat format;
+        format.kind = percent ? NumberFormatKind::Percent : NumberFormatKind::Fixed;
+        pugi::xml_node number = node.child("number:number");
+        const long decimals = std::strtol(number.attribute("number:decimal-places").value(), nullptr, 10);
+        format.decimals = static_cast<std::uint8_t>(std::clamp<long>(decimals, 0, 15));
+        format.grouping = std::string(number.attribute("number:grouping").value()) == "true";
+        return format;
+    }
+
+    CellStyle readCellStyle(pugi::xml_node node) const {
+        CellStyle style;
+        if (const auto dataStyle = dataStyles_.find(node.attribute("style:data-style-name").value());
+            dataStyle != dataStyles_.end()) {
+            style.number = dataStyle->second;
+        }
+        if (const auto fill = parseHexColour(node.child("style:table-cell-properties").attribute("fo:background-color").value())) {
+            style.fillColor = *fill;
+        }
+        pugi::xml_node text = node.child("style:text-properties");
+        style.bold = std::string(text.attribute("fo:font-weight").value()) == "bold";
+        style.italic = std::string(text.attribute("fo:font-style").value()) == "italic";
+        if (const auto color = parseHexColour(text.attribute("fo:color").value())) style.textColor = *color;
+        const std::string align = node.child("style:paragraph-properties").attribute("fo:text-align").value();
+        if (align == "start" || align == "left") style.align = HorizontalAlign::Left;
+        if (align == "center") style.align = HorizontalAlign::Center;
+        if (align == "end" || align == "right") style.align = HorizontalAlign::Right;
+        return style;
+    }
+
+    std::vector<CellStyle>& styles_;
+    std::map<std::string, NumberFormat> dataStyles_;
+    std::map<std::string, CellStyle> cellStyles_;
+};
+
 // Reads one cell. Formula cells keep only the formula; their value is recalculated on open.
-Result<std::optional<CellRecord>> readCell(pugi::xml_node cell, CellAddress at) {
+Result<std::optional<CellRecord>> readCell(pugi::xml_node cell, CellAddress at, StyleTable& styles) {
     CellRecord record;
     record.at = at;
+    record.styleIndex = styles.indexOf(cell.attribute("table:style-name").value());
 
     if (const char* formulaText = cell.attribute("table:formula").value(); *formulaText) {
         std::string body = formulaText;
@@ -298,15 +447,16 @@ Result<std::optional<CellRecord>> readCell(pugi::xml_node cell, CellAddress at) 
         record.value = CellValue::boolean(std::string(cell.attribute("office:boolean-value").value()) == "true");
     } else if (type == "string") {
         record.value = CellValue::text(cellText(cell));
-    } else {
-        return std::optional<CellRecord>{};  // empty cell
+    } else if (record.styleIndex == 0) {
+        return std::optional<CellRecord>{};  // empty and unstyled: nothing to keep
     }
+    // An empty cell with a style keeps the style and no content.
     return std::optional<CellRecord>(std::move(record));
 }
 
 // Reads the rows under `parent` in order, expanding the repeat attributes. `row` counts the rows
 // read so far, across nested row groups.
-Result<void> readRows(pugi::xml_node parent, SheetRecord& sheet, std::uint32_t& row) {
+Result<void> readRows(pugi::xml_node parent, SheetRecord& sheet, std::uint32_t& row, StyleTable& styles) {
     const auto readRow = [&](pugi::xml_node rowNode) -> Result<void> {
         const std::string repeatText = rowNode.attribute("table:number-rows-repeated").value();
         const std::uint32_t repeat = repeatText.empty() ? 1 : static_cast<std::uint32_t>(std::strtoul(repeatText.c_str(), nullptr, 10));
@@ -318,7 +468,7 @@ Result<void> readRows(pugi::xml_node parent, SheetRecord& sheet, std::uint32_t& 
             const std::string repeatColumns = cell.attribute("table:number-columns-repeated").value();
             const std::uint32_t columns = repeatColumns.empty() ? 1 : static_cast<std::uint32_t>(std::strtoul(repeatColumns.c_str(), nullptr, 10));
             if (static_cast<std::uint64_t>(column) + columns > kMaxColumns) return corrupt("a row is wider than the sheet");
-            auto read = readCell(cell, CellAddress{0, 0});
+            auto read = readCell(cell, CellAddress{0, 0}, styles);
             if (!read) return read.error();
             if (read.value()) {
                 for (std::uint32_t c = 0; c < columns; ++c) {
@@ -348,7 +498,7 @@ Result<void> readRows(pugi::xml_node parent, SheetRecord& sheet, std::uint32_t& 
         if (name == "table:table-row") {
             if (auto ok = readRow(node); !ok) return ok.error();
         } else if (name == "table:table-header-rows" || name == "table:table-row-group" || name == "table:table-rows") {
-            if (auto ok = readRows(node, sheet, row); !ok) return ok.error();
+            if (auto ok = readRows(node, sheet, row, styles); !ok) return ok.error();
         }
     }
     return {};
@@ -384,11 +534,14 @@ Result<DocumentRecord> readOds(const std::filesystem::path& file) {
     }
 
     DocumentRecord document;
+    document.styles.push_back(CellStyle{});
+    StyleTable styles(root.child("office:automatic-styles"), document.styles);
+
     for (pugi::xml_node table : root.child("office:body").child("office:spreadsheet").children("table:table")) {
         SheetRecord sheet;
         sheet.name = table.attribute("table:name").value();
         std::uint32_t row = 0;
-        if (auto ok = readRows(table, sheet, row); !ok) return ok.error();
+        if (auto ok = readRows(table, sheet, row, styles); !ok) return ok.error();
         std::sort(sheet.cells.begin(), sheet.cells.end(), [](const CellRecord& a, const CellRecord& b) {
             return a.at.row != b.at.row ? a.at.row < b.at.row : a.at.column < b.at.column;
         });

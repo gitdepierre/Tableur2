@@ -7,6 +7,7 @@
 
 #include "../formula/ast.h"
 #include "tableur/engine/address.h"
+#include "tableur/engine/cell_style.h"
 #include "tableur/engine/value.h"
 
 namespace tableur::io {
@@ -17,6 +18,7 @@ struct CellRecord {
     CellAddress at;
     CellValue value;
     formula::ExprPtr formula;  // null for a constant
+    std::uint32_t styleIndex = 0;  // index into DocumentRecord::styles; 0 is the default style
 };
 
 struct SheetRecord {
@@ -31,6 +33,7 @@ struct PreservedPart {
 };
 
 struct DocumentRecord {
+    std::vector<CellStyle> styles;  // styles[0] is the default style
     std::vector<SheetRecord> sheets;
     std::map<std::string, PreservedPart> preserved;  // by package path
 };

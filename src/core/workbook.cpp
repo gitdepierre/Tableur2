@@ -16,6 +16,7 @@
 #include "display.h"
 #include "formula/evaluator.h"
 #include "formula/parser.h"
+#include "style_pool.h"
 #include "io/atomic_file.h"
 #include "io/csv.h"
 #include "io/document_model.h"
@@ -147,6 +148,7 @@ struct Workbook::Impl : formula::Resolver {
     std::vector<SheetEntry> sheets;
     std::uint32_t nextSheetId = 1;
     std::map<std::string, io::PreservedPart> preserved;  // package parts kept for the next save
+    StylePool styles;
     std::uint64_t revision = 0;       // counts delivered commands
     std::uint64_t savedRevision = 0;  // the revision last written by save
     std::vector<Snapshot> undoStack;
@@ -396,11 +398,12 @@ struct Workbook::Impl : formula::Resolver {
     Result<void> writeTo(const std::filesystem::path& file) const {
         io::DocumentRecord document;
         document.preserved = preserved;
+        document.styles = styles.all();
         for (const SheetEntry& entry : sheets) {
             io::SheetRecord record;
             record.name = entry.name;
             entry.cells.forEach([&](CellAddress at, const StoredCell& cell) {
-                record.cells.push_back(io::CellRecord{at, cell.value, cell.formula});
+                record.cells.push_back(io::CellRecord{at, cell.value, cell.formula, cell.style.value});
             });
             document.sheets.push_back(std::move(record));
         }
@@ -429,6 +432,11 @@ Result<Workbook> Workbook::open(const std::filesystem::path& file) {
 
     auto impl = std::make_unique<Impl>();
     impl->preserved = std::move(document.preserved);
+    // Styles from the file become pool entries; the file's style indexes map to their ids.
+    std::vector<StyleId> styleIds{StyleId{}};
+    for (std::size_t i = 1; i < document.styles.size(); ++i) {
+        styleIds.push_back(impl->styles.intern(document.styles[i]));
+    }
     for (io::SheetRecord& sheet : document.sheets) {
         if (auto ok = impl->checkName(sheet.name, SheetId{0}); !ok) {
             return EngineError{EngineError::Code::CorruptFile, "a sheet name in the file is not valid"};
@@ -445,6 +453,7 @@ Result<Workbook> Workbook::open(const std::filesystem::path& file) {
                 cell.value = record.value;
                 cell.input = displayText(record.value);
             }
+            cell.style = record.styleIndex < styleIds.size() ? styleIds[record.styleIndex] : StyleId{};
             entry.cells.set(record.at, std::move(cell));
         }
         impl->sheets.push_back(std::move(entry));
@@ -529,7 +538,7 @@ Result<void> Workbook::setCell(SheetId sheet, CellAddress at, std::string input)
         auto parsed = parseCellInput(input);
         if (!parsed) return parsed.error();
         if (parsed.value().kind() == CellKind::Empty) {
-            clear = true;  // clearing removes the value; the cell's style goes with it (F8)
+            clear = true;
         } else {
             cell.input = std::move(input);
             cell.value = std::move(parsed).value();
@@ -538,9 +547,15 @@ Result<void> Workbook::setCell(SheetId sheet, CellAddress at, std::string input)
 
     impl_->record(false);
     Impl::SheetEntry* entry = impl_->findSheet(sheet);
-    if (clear) {
+    // Editing keeps the cell's style. Clearing removes the content, but a styled cell stays styled, as in
+    // spreadsheets (ADR-0016).
+    const StoredCell* existing = entry->cells.find(at);
+    const StyleId previousStyle = existing ? existing->style : StyleId{};
+    if (clear && previousStyle.value == 0) {
         entry->cells.erase(at);
     } else {
+        if (clear) cell = StoredCell{};
+        cell.style = previousStyle;
         entry->cells.set(at, std::move(cell));
     }
     impl_->noteCell(sheet, at);
@@ -687,10 +702,11 @@ Result<void> Workbook::exportCsv(SheetId sheet, const std::filesystem::path& fil
     // Rows and columns up to the last non-empty cell.
     std::vector<io::CsvRecord> records;
     entry->cells.forEach([&](CellAddress at, const StoredCell& cell) {
+        if (cell.value.kind() == CellKind::Empty) return;  // a styled empty cell adds nothing to the file
         if (records.size() <= at.row) records.resize(at.row + 1);
         io::CsvRecord& record = records[at.row];
         if (record.size() <= at.column) record.resize(at.column + 1);
-        std::string text = displayText(cell.value);
+        std::string text = formatValue(cell.value, impl_->styles.get(cell.style).number);
         if (cell.value.kind() == CellKind::Number && options.decimalMark == ',') {
             std::replace(text.begin(), text.end(), '.', ',');
         }
@@ -753,12 +769,46 @@ Result<CellView> Workbook::cell(SheetId sheet, CellAddress at) const {
     view.kind = stored->value.kind();
     if (const auto number = stored->value.asNumber()) view.number = *number;
     if (const auto errorValue = stored->value.asError()) view.error = *errorValue;
-    view.text = displayText(stored->value);
+    view.text = formatValue(stored->value, impl_->styles.get(stored->style).number);
     if (stored->formula) {
         view.formula = "=" + formula::printFormula(*stored->formula, formula::Syntax::A1);
     }
     view.style = stored->style;
     return view;
+}
+
+CellStyle Workbook::style(StyleId id) const {
+    return impl_->styles.get(id);
+}
+
+Result<void> Workbook::setStyle(SheetId sheet, RangeAddress area, const CellStyle& style) {
+    if (!impl_->findSheet(sheet)) return error(EngineError::Code::NoSuchSheet, "no sheet with this id");
+    if (!area.isValid() || area.last.row < area.first.row || area.last.column < area.first.column) {
+        return error(EngineError::Code::OutOfRange, "range is outside the sheet limits");
+    }
+    if (style.number.decimals > 15 || style.textColor > 0xFFFFFF ||
+        (style.fillColor && *style.fillColor > 0xFFFFFF)) {
+        return error(EngineError::Code::OutOfRange, "style value is out of range");
+    }
+
+    const StyleId id = impl_->styles.intern(style);
+    impl_->record(false);
+    Impl::SheetEntry* entry = impl_->findSheet(sheet);
+    for (std::uint32_t row = area.first.row; row <= area.last.row; ++row) {
+        for (std::uint32_t column = area.first.column; column <= area.last.column; ++column) {
+            const CellAddress at{row, static_cast<std::uint16_t>(column)};
+            if (StoredCell* cell = entry->cells.find(at)) {
+                cell->style = id;
+            } else if (id.value != 0) {
+                StoredCell styled;  // an empty cell that only carries a style
+                styled.style = id;
+                entry->cells.set(at, std::move(styled));
+            }
+        }
+    }
+    impl_->noteArea(sheet, area);
+    impl_->deliver();
+    return {};
 }
 
 Result<std::vector<CellView>> Workbook::range(SheetId sheet, RangeAddress area) const {

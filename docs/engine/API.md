@@ -133,9 +133,16 @@ after the call; it does not read the engine again to find what changed.
 
 - `StyleId` is a 32-bit handle into the workbook's style pool (ADR-0016). It is valid only for the workbook that
   issued it.
-- `Workbook::style(StyleId) const` returns a `CellStyle` snapshot: font, colours, alignment, number format,
-  borders (borders are P2).
-- Setting a style is a command: `setStyle(sheet, area, CellStyle)`. It is undoable.
+- `Workbook::style(StyleId) const` returns a `CellStyle` snapshot: bold, italic, text colour, fill colour,
+  horizontal alignment and number format. Borders and fonts other than bold and italic are P2.
+- `CellStyle` fields: `bold`, `italic`, `textColor` (0xRRGGBB), `fillColor` (optional 0xRRGGBB), `align`
+  (`HorizontalAlign`: General, Left, Center, Right) and `number` (`NumberFormat`: kind General, Fixed or
+  Percent; `decimals` 0 to 15; `grouping` for thousands separators).
+- `CellView.text` is formatted with the cell's number format. `CellView.number` is the unformatted value.
+- Setting a style is a command: `setStyle(sheet, area, CellStyle)`. It applies to empty cells too, and it is
+  undoable. Out-of-range values (decimals above 15, colours above 0xFFFFFF) are rejected with OutOfRange.
+- Editing a cell keeps its style. Clearing a cell removes its content but keeps a non-default style, as
+  spreadsheets do. Dates are still shown as serial numbers; date formats are not part of F8.
 
 ## 6. Save and recovery (engine-side)
 
@@ -174,6 +181,7 @@ Adopted:
 |---|---|---|
 | 2026-12-15 | Draft created from ADR-0018. | Owner (ADR-0018 validated) |
 | 2026-12-15 | API review rule (section 9) approved. | Owner |
+| 2026-12-15 | F8: `CellStyle`, `NumberFormat`, `HorizontalAlign`, `Workbook::style`, `setStyle`. `CellView.text` now uses the number format. Styles are saved as ODS automatic styles and data styles. Additive. CSV export writes formatted text. | Pending owner review (additive) |
 | 2026-12-15 | F7: `importCsv` and `exportCsv` added, with `CsvOptions` and `TextEncoding` (UTF-8, Windows-1252, Automatic). Covers TSV with a tab separator. Imported fields that start with "=" stay text. Additive. | Pending owner review (additive) |
 | 2026-12-15 | F6: `Workbook::open`, `save` (atomic, fsync and rename), `saveRecoveryCopy(file)` (the draft had no argument; the UI chooses the recovery file), `hasUnsavedChanges`. ODS read and write for sheets, values, formulas, booleans and dates. Unknown zip parts are kept (ADR-0011). Limits: only zip parts are preserved, not unknown XML inside content.xml; styles.xml is rewritten (styles arrive in F8). Changing `saveRecoveryCopy` is a signature change in a draft call, owner review required. | Pending owner review |
 | 2026-12-15 | F5: `insertRows`, `deleteRows`, `insertColumns`, `deleteColumns`, `undo`, `redo`, `canUndo`, `canRedo` implemented. `SheetRange` and `ChangeSet::changedRanges` added so that a change names its sheet (additive; `cellsChanged` is kept). Undo history is kept in memory, capped at 200 steps. Additive. | Pending owner review (additive) |

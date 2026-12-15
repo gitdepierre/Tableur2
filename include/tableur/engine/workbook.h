@@ -8,6 +8,7 @@
 #include <vector>
 
 #include "tableur/engine/address.h"
+#include "tableur/engine/cell_style.h"
 #include "tableur/engine/cell_view.h"
 #include "tableur/engine/result.h"
 
@@ -92,6 +93,11 @@ public:
     Result<CellView> cell(SheetId sheet, CellAddress at) const;
     // Row-major copy of every cell in the area.
     Result<std::vector<CellView>> range(SheetId sheet, RangeAddress area) const;
+
+    // Styles (ADR-0016). style() returns the formatting behind a StyleId from a CellView. setStyle applies
+    // a style to every cell in the area, including empty ones, and is undoable.
+    CellStyle style(StyleId id) const;
+    Result<void> setStyle(SheetId sheet, RangeAddress area, const CellStyle& style);
 
     // Rows and columns (FR-E11). Cells move, and references to moved cells follow them. A reference
     // to a deleted cell becomes #REF!. Returns OutOfRange when cells would be pushed off the sheet.
