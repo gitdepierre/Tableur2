@@ -383,6 +383,17 @@ TEST(Sheets, DuplicateMoveHideAndShowFromTheSheetMenu) {
     EXPECT_EQ(window.failures, 0);
 }
 
+TEST(File, PreferencesAreInTheFileMenuAndBackupCountIsClamped) {
+    QuietWindow window;
+    EXPECT_NE(menuItem(window, "&File", "&Preferences..."), nullptr);
+    DocumentSession session;
+    session.setBackupsKept(0);
+    EXPECT_EQ(session.backupsKept(), 1);
+    session.setBackupsKept(500);
+    EXPECT_EQ(session.backupsKept(), 50);
+    EXPECT_EQ(window.failures, 0);
+}
+
 TEST(File, DocumentPropertiesAreInTheFileMenu) {
     QuietWindow window;
     EXPECT_NE(menuItem(window, "&File", "Document &Properties..."), nullptr);

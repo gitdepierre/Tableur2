@@ -79,6 +79,8 @@ public:
     void printSheet();
     void pageSetup();
     void documentProperties();
+    void preferences();
+    void applyRecoverySettings();
     QPrinter printer_;
     // Replaces in every cell of the current sheet and reports the count in the status bar.
     void replaceEverywhere(const QString& search, const QString& replacement, FindOptions options);

@@ -48,6 +48,9 @@ public:
     // newest copies are kept; older ones are removed.
     void setBackupFolder(const QString& folder);
     QString backupFolder() const { return backupFolder_; }
+    // How many backup copies are kept per document (FR-F10). Between 1 and 50.
+    void setBackupsKept(int count);
+    int backupsKept() const { return backupsKept_; }
     Result<void> writeRecoveryCopy();
     void discardRecoveryCopy();
     // Recovery copies that were left behind, newest first.
@@ -67,6 +70,7 @@ private:
     std::unique_ptr<Workbook> workbook_;
     QString path_;
     QString recoveryFolder_;
+    int backupsKept_ = 5;
     QString backupFolder_;
     Result<void> backUpBeforeOverwrite(const QString& target);
     QString recoveryFile_;     // this workbook's copy, a file name inside recoveryFolder_; empty until written

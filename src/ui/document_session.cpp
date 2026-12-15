@@ -1,3 +1,4 @@
+#include <algorithm>
 #include "document_session.h"
 
 #include <filesystem>
@@ -21,7 +22,7 @@ std::filesystem::path toPath(const QString& file) {
 
 namespace {
 
-constexpr int kBackupsKept = 5;
+constexpr int kDefaultBackupsKept = 5;
 
 }  // namespace
 
@@ -29,6 +30,10 @@ DocumentSession::DocumentSession(QObject* parent)
     : QObject(parent),
       recoveryFolder_(QStandardPaths::writableLocation(QStandardPaths::AppDataLocation) + "/recovery"),
       backupFolder_(QStandardPaths::writableLocation(QStandardPaths::AppDataLocation) + "/backups") {}
+
+void DocumentSession::setBackupsKept(int count) {
+    backupsKept_ = std::clamp(count, 1, 50);
+}
 
 void DocumentSession::setBackupFolder(const QString& folder) {
     backupFolder_ = folder;
@@ -47,7 +52,7 @@ Result<void> DocumentSession::backUpBeforeOverwrite(const QString& target) {
 
     // Timestamps sort by name, so the oldest copies come first in the list.
     const QStringList copies = QDir(backupFolder_).entryList({base + "-*.ods"}, QDir::Files, QDir::Name);
-    for (int i = 0; i < copies.size() - kBackupsKept; ++i) QFile::remove(backupFolder_ + "/" + copies.at(i));
+    for (int i = 0; i < copies.size() - backupsKept_; ++i) QFile::remove(backupFolder_ + "/" + copies.at(i));
     return {};
 }
 

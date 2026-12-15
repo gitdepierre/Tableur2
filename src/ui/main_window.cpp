@@ -5,6 +5,7 @@
 #include <QColorDialog>
 #include <QCheckBox>
 #include <QPlainTextEdit>
+#include <QSpinBox>
 #include <QDialog>
 #include <QPageSetupDialog>
 #include <QPrintDialog>
@@ -145,6 +146,8 @@ MainWindow::MainWindow(QWidget* parent)
     file->addSeparator();
     addCommand(file, tr("Page Set&up..."), QKeySequence(), [this] { pageSetup(); });
     addCommand(file, tr("Document &Properties..."), QKeySequence(), [this] { documentProperties(); });
+    file->addSeparator();
+    addCommand(file, tr("&Preferences..."), QKeySequence(QKeySequence::Preferences), [this] { preferences(); });
     addCommand(file, tr("&Print..."), QKeySequence::Print, [this] { printSheet(); });
     file->addSeparator();
     QAction* saveAction = addCommand(file, tr("&Save"), QKeySequence::Save, [this] { saveDocument(); });
@@ -475,9 +478,9 @@ MainWindow::MainWindow(QWidget* parent)
     if (auto created = session_->newWorkbook(); !created) reportError(tr("Create workbook"), created.error());
     grid_->setFocus();
 
-    // Recovery copies are written every minute while there are unsaved changes (FR-F11).
-    autosave_->setInterval(60 * 1000);
+    // Recovery copies are written at the interval set in Preferences while there are unsaved changes (FR-F11).
     connect(autosave_, &QTimer::timeout, this, [this] { autosave(); });
+    applyRecoverySettings();
 }
 
 void MainWindow::startRecoveryService() {
@@ -748,6 +751,41 @@ void MainWindow::printSheet() {
 }
 
 // Title, author and description, saved with the document (FR-W04). They are undoable like any change.
+// Preferences (FR-F10, FR-F11): the backup copies kept per document and the recovery interval. Saved in
+// QSettings and applied to every open window.
+void MainWindow::preferences() {
+    QDialog dialog(this);
+    dialog.setWindowTitle(tr("Preferences"));
+    QSettings settings;
+    auto* form = new QFormLayout(&dialog);
+    auto* backups = new QSpinBox;
+    backups->setObjectName("backupsKept");
+    backups->setRange(1, 50);
+    backups->setValue(settings.value(QStringLiteral("backups/kept"), 5).toInt());
+    auto* interval = new QSpinBox;
+    interval->setObjectName("recoveryMinutes");
+    interval->setRange(1, 60);
+    interval->setSuffix(tr(" min"));
+    interval->setValue(settings.value(QStringLiteral("recovery/intervalMinutes"), 1).toInt());
+    form->addRow(tr("Backup copies kept per document:"), backups);
+    form->addRow(tr("Save recovery copies every:"), interval);
+    auto* buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
+    form->addRow(buttons);
+    connect(buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
+    connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+    if (dialog.exec() != QDialog::Accepted) return;
+    settings.setValue(QStringLiteral("backups/kept"), backups->value());
+    settings.setValue(QStringLiteral("recovery/intervalMinutes"), interval->value());
+    for (MainWindow* window : openWindows()) window->applyRecoverySettings();
+}
+
+// Reads the settings into this window's backup count and recovery timer.
+void MainWindow::applyRecoverySettings() {
+    QSettings settings;
+    session_->setBackupsKept(settings.value(QStringLiteral("backups/kept"), 5).toInt());
+    autosave_->setInterval(settings.value(QStringLiteral("recovery/intervalMinutes"), 1).toInt() * 60 * 1000);
+}
+
 void MainWindow::documentProperties() {
     Workbook* book = session_->workbook();
     if (!book) return;
