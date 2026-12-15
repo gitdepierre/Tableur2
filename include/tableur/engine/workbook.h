@@ -54,6 +54,21 @@ struct CsvOptions {
     TextEncoding encoding = TextEncoding::Automatic;
 };
 
+// A copy of a range, for the clipboard (FR-E05). Formulas keep their text. Pasting moves their relative
+// references by the distance between the target and the source.
+struct ClipboardCell {
+    std::string input;  // as CellView::input
+    CellStyle style;
+};
+
+struct ClipboardPayload {
+    RangeAddress source;                // the copied area; its first cell is the origin for paste
+    std::uint32_t rows = 0;
+    std::uint16_t columns = 0;
+    std::vector<ClipboardCell> cells;   // row-major, rows * columns entries
+    std::string text;                   // tab-separated display text, for other applications
+};
+
 struct ListenerId {
     std::uint32_t value = 0;
 
@@ -93,6 +108,13 @@ public:
     Result<CellView> cell(SheetId sheet, CellAddress at) const;
     // Row-major copy of every cell in the area.
     Result<std::vector<CellView>> range(SheetId sheet, RangeAddress area) const;
+
+    // Clipboard (FR-E05). copy and paste work inside the application. pasteText reads tab-separated text from
+    // other applications. clearRange removes the content of an area and keeps its styles (undoable).
+    Result<ClipboardPayload> copy(SheetId sheet, RangeAddress area) const;
+    Result<void> paste(SheetId sheet, CellAddress at, const ClipboardPayload& payload);
+    Result<void> pasteText(SheetId sheet, CellAddress at, const std::string& text);
+    Result<void> clearRange(SheetId sheet, RangeAddress area);
 
     // Styles (ADR-0016). style() returns the formatting behind a StyleId from a CellView. setStyle applies
     // a style to every cell in the area, including empty ones, and is undoable.

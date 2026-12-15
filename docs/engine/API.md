@@ -95,9 +95,11 @@ public:
     bool canUndo() const;
     bool canRedo() const;
 
-    // Clipboard (the UI writes the strings to the pasteboard)
-    Result<ClipboardPayload> copy(SheetId sheet, RangeAddress area) const;   // text + formulas
+    // Clipboard (FR-E05). See section 5 for the details.
+    Result<ClipboardPayload> copy(SheetId sheet, RangeAddress area) const;
     Result<void>             paste(SheetId sheet, CellAddress at, const ClipboardPayload& payload);
+    Result<void>             pasteText(SheetId sheet, CellAddress at, const std::string& text);
+    Result<void>             clearRange(SheetId sheet, RangeAddress area);
 
     // Save and recovery (engine-side, see section 6)
     Result<void> save(const std::filesystem::path& file);
@@ -144,6 +146,20 @@ after the call; it does not read the engine again to find what changed.
 - Editing a cell keeps its style. Clearing a cell removes its content but keeps a non-default style, as
   spreadsheets do. Dates are still shown as serial numbers; date formats are not part of F8.
 
+## 5a. Clipboard and editing (F10)
+
+- `CellView::input` is the text that re-enters a cell when it is edited: the formula with its leading `=`, or the
+  value as General text. It is not the formatted `text`, so a number that shows as `1,234.50` edits as `1234.5`.
+- `copy(sheet, area)` returns a `ClipboardPayload`: the cells' inputs and styles (row-major), and `text`, the
+  tab-separated display text for other applications. The area is limited to 1,000,000 cells.
+- `paste(sheet, at, payload)` writes the cells with their styles. Relative references in formulas move by the
+  distance from the copied area's first cell to `at`; `$` parts stay. A reference that leaves the sheet becomes
+  `#REF!`. The paste is one undo step, and every formula is built before anything changes.
+- `pasteText(sheet, at, text)` reads tab-separated rows and quoted fields from other applications. Formulas are
+  stored as written, with no reference shift.
+- `clearRange(sheet, area)` removes the content of the cells in the area and keeps their styles. Styles stay
+  when cells are cleared, as in spreadsheets. It is one undo step.
+
 ## 6. Save and recovery (engine-side)
 
 - `save` writes to a temporary file in the same folder, then renames it over the target (FR-F03). An interrupted
@@ -181,6 +197,7 @@ Adopted:
 |---|---|---|
 | 2026-12-15 | Draft created from ADR-0018. | Owner (ADR-0018 validated) |
 | 2026-12-15 | API review rule (section 9) approved. | Owner |
+| 2026-12-15 | F10: `CellView::input`, `copy`, `paste`, `pasteText`, `clearRange`, `ClipboardCell`, `ClipboardPayload`. Additive. Paste shifts relative references and keeps `$` parts. | Pending owner review (additive) |
 | 2026-12-15 | F8: `CellStyle`, `NumberFormat`, `HorizontalAlign`, `Workbook::style`, `setStyle`. `CellView.text` now uses the number format. Styles are saved as ODS automatic styles and data styles. Additive. CSV export writes formatted text. | Pending owner review (additive) |
 | 2026-12-15 | F7: `importCsv` and `exportCsv` added, with `CsvOptions` and `TextEncoding` (UTF-8, Windows-1252, Automatic). Covers TSV with a tab separator. Imported fields that start with "=" stay text. Additive. | Pending owner review (additive) |
 | 2026-12-15 | F6: `Workbook::open`, `save` (atomic, fsync and rename), `saveRecoveryCopy(file)` (the draft had no argument; the UI chooses the recovery file), `hasUnsavedChanges`. ODS read and write for sheets, values, formulas, booleans and dates. Unknown zip parts are kept (ADR-0011). Limits: only zip parts are preserved, not unknown XML inside content.xml; styles.xml is rewritten (styles arrive in F8). Changing `saveRecoveryCopy` is a signature change in a draft call, owner review required. | Pending owner review |

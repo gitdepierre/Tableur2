@@ -37,6 +37,7 @@ TYPED_TEST(WorkbookContract, StoresNumbersTextAndBooleans) {
     EXPECT_EQ(number.kind, CellKind::Number);
     EXPECT_EQ(number.number, 2.5);
     EXPECT_EQ(number.text, "2.5");
+    EXPECT_EQ(number.input, "2.5");
 
     const CellView text = book.cell(sheet, CellAddress{0, 1}).value();
     EXPECT_EQ(text.kind, CellKind::Text);

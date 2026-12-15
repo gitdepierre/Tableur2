@@ -86,6 +86,7 @@ public:
         } else if (const auto boolean = value.asBoolean()) {
             view.text = *boolean ? "TRUE" : "FALSE";
         }
+        view.input = view.text;  // constants only, so the input is the General text
         return view;
     }
 

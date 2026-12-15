@@ -123,6 +123,49 @@ std::optional<formula::Reference> shiftReference(formula::Reference ref, const S
     return ref;
 }
 
+// The reference moved by a row and column offset. Relative parts move and "$" parts stay. A part that
+// leaves the sheet makes the reference #REF! (mapReferences turns nullopt into that).
+std::optional<formula::Reference> offsetReference(formula::Reference ref, std::int64_t rowOffset,
+                                                  std::int64_t columnOffset) {
+    const auto move = [&](formula::Corner& corner) {
+        std::int64_t row = corner.address.row;
+        std::int64_t column = corner.address.column;
+        if (ref.shape != formula::RangeShape::Columns && !corner.absoluteRow) row += rowOffset;
+        if (ref.shape != formula::RangeShape::Rows && !corner.absoluteColumn) column += columnOffset;
+        if (row < 0 || row >= static_cast<std::int64_t>(kMaxRows) || column < 0 ||
+            column >= static_cast<std::int64_t>(kMaxColumns)) {
+            return false;
+        }
+        corner.address = CellAddress{static_cast<std::uint32_t>(row), static_cast<std::uint16_t>(column)};
+        return true;
+    };
+    if (!move(ref.first) || !move(ref.last)) return std::nullopt;
+    return ref;
+}
+
+// Builds the stored form of text that was typed or pasted. "=..." is a formula, and its relative references
+// move by the offsets. An empty value means the content is cleared.
+Result<StoredCell> buildCell(std::string input, std::int64_t rowOffset, std::int64_t columnOffset) {
+    const std::string_view text = trimmed(input);
+    StoredCell cell;
+    if (!text.empty() && text.front() == '=') {
+        auto parsed = formula::parseFormula(text.substr(1), formula::Syntax::A1);
+        if (!parsed) return parsed.error();
+        cell.formula = formula::mapReferences(*parsed.value(), [&](const formula::Reference& ref) {
+            return offsetReference(ref, rowOffset, columnOffset);
+        });
+        cell.input = std::move(input);
+        cell.dirty = true;
+        formula::collectReferences(*cell.formula, cell.references);
+        return cell;
+    }
+    auto parsed = parseCellInput(input);
+    if (!parsed) return parsed.error();
+    cell.value = std::move(parsed).value();
+    if (cell.value.kind() != CellKind::Empty) cell.input = std::move(input);
+    return cell;
+}
+
 }  // namespace
 
 // The workbook's state. It is also the resolver that formulas read cells through.
@@ -194,6 +237,38 @@ struct Workbook::Impl : formula::Resolver {
 
     // Saves the current content so that the command about to run can be undone. Call it after the
     // command is known to succeed, and before it changes anything.
+    // One cell to write: its new content, and the style to give it. No style keeps the cell's style.
+    struct Prepared {
+        CellAddress at;
+        StoredCell cell;
+        std::optional<StyleId> style;
+    };
+
+    // Writes cells as one undoable command. An empty cell with the default style is removed. Styled empty
+    // cells stay, as in spreadsheets (ADR-0016).
+    void commit(SheetId sheet, std::vector<Prepared> cells, RangeAddress area) {
+        record(false);
+        SheetEntry* entry = findSheet(sheet);
+        std::vector<Location> locations;
+        locations.reserve(cells.size());
+        for (Prepared& prepared : cells) {
+            const StoredCell* existing = entry->cells.find(prepared.at);
+            const StyleId style = prepared.style ? *prepared.style : (existing ? existing->style : StyleId{});
+            const bool empty = prepared.cell.value.kind() == CellKind::Empty && !prepared.cell.formula;
+            if (empty && style.value == 0) {
+                entry->cells.erase(prepared.at);
+            } else {
+                prepared.cell.style = style;
+                entry->cells.set(prepared.at, std::move(prepared.cell));
+            }
+            locations.push_back(Location{sheet, prepared.at});
+        }
+        noteArea(sheet, area);
+        markDependents(std::move(locations));
+        recalculate();
+        deliver();
+    }
+
     void record(bool structural) {
         undoStack.push_back(Snapshot{sheets, nextSheetId, structural});
         if (undoStack.size() > kMaxUndoDepth) undoStack.erase(undoStack.begin());
@@ -524,44 +599,124 @@ Result<void> Workbook::setCell(SheetId sheet, CellAddress at, std::string input)
     if (!impl_->findSheet(sheet)) return error(EngineError::Code::NoSuchSheet, "no sheet with this id");
     if (!at.isValid()) return error(EngineError::Code::OutOfRange, "cell is outside the sheet limits");
 
-    const std::string_view text = trimmed(input);
-    StoredCell cell;
-    bool clear = false;
-    if (!text.empty() && text.front() == '=') {
-        auto parsed = formula::parseFormula(text.substr(1), formula::Syntax::A1);
-        if (!parsed) return parsed.error();
-        cell.input = std::move(input);
-        cell.formula = std::move(parsed).value();
-        cell.dirty = true;
-        formula::collectReferences(*cell.formula, cell.references);
-    } else {
-        auto parsed = parseCellInput(input);
-        if (!parsed) return parsed.error();
-        if (parsed.value().kind() == CellKind::Empty) {
-            clear = true;
-        } else {
-            cell.input = std::move(input);
-            cell.value = std::move(parsed).value();
-        }
+    auto built = buildCell(std::move(input), 0, 0);
+    if (!built) return built.error();
+    impl_->commit(sheet, {Impl::Prepared{at, std::move(built).value(), std::nullopt}},
+                  RangeAddress{at, at});
+    return {};
+}
+
+Result<ClipboardPayload> Workbook::copy(SheetId sheet, RangeAddress area) const {
+    if (!impl_->findSheet(sheet)) return error(EngineError::Code::NoSuchSheet, "no sheet with this id");
+    if (!area.isValid() || area.last.row < area.first.row || area.last.column < area.first.column) {
+        return error(EngineError::Code::OutOfRange, "range is outside the sheet limits");
+    }
+    const std::uint64_t rows = static_cast<std::uint64_t>(area.last.row) - area.first.row + 1;
+    const std::uint64_t columns = static_cast<std::uint64_t>(area.last.column) - area.first.column + 1;
+    constexpr std::uint64_t kMaxCopiedCells = 1'000'000;  // the clipboard holds a copy of every cell
+    if (rows * columns > kMaxCopiedCells) {
+        return error(EngineError::Code::OutOfRange, "the selection is too large to copy");
     }
 
-    impl_->record(false);
-    Impl::SheetEntry* entry = impl_->findSheet(sheet);
-    // Editing keeps the cell's style. Clearing removes the content, but a styled cell stays styled, as in
-    // spreadsheets (ADR-0016).
-    const StoredCell* existing = entry->cells.find(at);
-    const StyleId previousStyle = existing ? existing->style : StyleId{};
-    if (clear && previousStyle.value == 0) {
-        entry->cells.erase(at);
-    } else {
-        if (clear) cell = StoredCell{};
-        cell.style = previousStyle;
-        entry->cells.set(at, std::move(cell));
+    ClipboardPayload payload;
+    payload.source = area;
+    payload.rows = static_cast<std::uint32_t>(rows);
+    payload.columns = static_cast<std::uint16_t>(columns);
+    payload.cells.reserve(rows * columns);
+    std::vector<std::vector<std::string>> records(rows, std::vector<std::string>(columns));
+    for (std::uint32_t row = area.first.row; row <= area.last.row; ++row) {
+        for (std::uint32_t column = area.first.column; column <= area.last.column; ++column) {
+            const CellView view = cell(sheet, CellAddress{row, static_cast<std::uint16_t>(column)}).value();
+            payload.cells.push_back(ClipboardCell{view.input, impl_->styles.get(view.style)});
+            records[row - area.first.row][column - area.first.column] = view.text;
+        }
     }
-    impl_->noteCell(sheet, at);
-    impl_->markDependents({Impl::Location{sheet, at}});
-    impl_->recalculate();
-    impl_->deliver();
+    CsvOptions tabs;
+    tabs.separator = '\t';
+    payload.text = io::formatCsv(records, tabs);
+    return payload;
+}
+
+Result<void> Workbook::paste(SheetId sheet, CellAddress at, const ClipboardPayload& payload) {
+    if (!impl_->findSheet(sheet)) return error(EngineError::Code::NoSuchSheet, "no sheet with this id");
+    if (!at.isValid()) return error(EngineError::Code::OutOfRange, "cell is outside the sheet limits");
+    if (payload.rows == 0 || payload.columns == 0 ||
+        payload.cells.size() != static_cast<std::uint64_t>(payload.rows) * payload.columns) {
+        return error(EngineError::Code::OutOfRange, "the clipboard data is incomplete");
+    }
+    const std::uint64_t lastRow = static_cast<std::uint64_t>(at.row) + payload.rows - 1;
+    const std::uint64_t lastColumn = static_cast<std::uint64_t>(at.column) + payload.columns - 1;
+    if (lastRow >= kMaxRows || lastColumn >= kMaxColumns) {
+        return error(EngineError::Code::OutOfRange, "the paste is outside the sheet limits");
+    }
+
+    // Build every cell first, so that a bad formula changes nothing.
+    const std::int64_t rowOffset = static_cast<std::int64_t>(at.row) - payload.source.first.row;
+    const std::int64_t columnOffset = static_cast<std::int64_t>(at.column) - payload.source.first.column;
+    std::vector<Impl::Prepared> prepared;
+    prepared.reserve(payload.cells.size());
+    for (std::size_t i = 0; i < payload.cells.size(); ++i) {
+        const std::uint32_t row = at.row + static_cast<std::uint32_t>(i / payload.columns);
+        const auto column = static_cast<std::uint16_t>(at.column + i % payload.columns);
+        auto built = buildCell(payload.cells[i].input, rowOffset, columnOffset);
+        if (!built) return built.error();
+        prepared.push_back(Impl::Prepared{CellAddress{row, column}, std::move(built).value(),
+                                          impl_->styles.intern(payload.cells[i].style)});
+    }
+    impl_->commit(sheet, std::move(prepared),
+                  RangeAddress{at, CellAddress{static_cast<std::uint32_t>(lastRow), static_cast<std::uint16_t>(lastColumn)}});
+    return {};
+}
+
+Result<void> Workbook::pasteText(SheetId sheet, CellAddress at, const std::string& text) {
+    if (!impl_->findSheet(sheet)) return error(EngineError::Code::NoSuchSheet, "no sheet with this id");
+    if (!at.isValid()) return error(EngineError::Code::OutOfRange, "cell is outside the sheet limits");
+    CsvOptions tabs;
+    tabs.separator = '\t';
+    auto parsed = io::parseCsv(text, tabs);
+    if (!parsed) return parsed.error();
+    const std::vector<io::CsvRecord>& records = parsed.value();
+    if (records.empty()) return {};
+
+    std::size_t columns = 0;
+    for (const io::CsvRecord& record : records) columns = std::max(columns, record.size());
+    if (at.row + records.size() > kMaxRows || at.column + columns > kMaxColumns) {
+        return error(EngineError::Code::OutOfRange, "the paste is outside the sheet limits");
+    }
+
+    std::vector<Impl::Prepared> prepared;
+    for (std::size_t r = 0; r < records.size(); ++r) {
+        for (std::size_t c = 0; c < records[r].size(); ++c) {
+            auto built = buildCell(records[r][c], 0, 0);
+            if (!built) return built.error();
+            prepared.push_back(Impl::Prepared{CellAddress{at.row + static_cast<std::uint32_t>(r),
+                                                          static_cast<std::uint16_t>(at.column + c)},
+                                              std::move(built).value(), std::nullopt});
+        }
+    }
+    impl_->commit(sheet, std::move(prepared),
+                  RangeAddress{at, CellAddress{static_cast<std::uint32_t>(at.row + records.size() - 1),
+                                               static_cast<std::uint16_t>(at.column + columns - 1)}});
+    return {};
+}
+
+Result<void> Workbook::clearRange(SheetId sheet, RangeAddress area) {
+    const Impl::SheetEntry* entry = impl_->findSheet(sheet);
+    if (!entry) return error(EngineError::Code::NoSuchSheet, "no sheet with this id");
+    if (!area.isValid() || area.last.row < area.first.row || area.last.column < area.first.column) {
+        return error(EngineError::Code::OutOfRange, "range is outside the sheet limits");
+    }
+    // Only stored cells can hold content, so walk those rather than every cell of a large area.
+    std::vector<Impl::Prepared> prepared;
+    entry->cells.forEach([&](CellAddress at, const StoredCell& cell) {
+        const bool inside = at.row >= area.first.row && at.row <= area.last.row && at.column >= area.first.column &&
+                            at.column <= area.last.column;
+        if (inside && (cell.value.kind() != CellKind::Empty || cell.formula)) {
+            prepared.push_back(Impl::Prepared{at, StoredCell{}, std::nullopt});
+        }
+    });
+    if (prepared.empty()) return {};
+    impl_->commit(sheet, std::move(prepared), area);
     return {};
 }
 
@@ -772,6 +927,9 @@ Result<CellView> Workbook::cell(SheetId sheet, CellAddress at) const {
     view.text = formatValue(stored->value, impl_->styles.get(stored->style).number);
     if (stored->formula) {
         view.formula = "=" + formula::printFormula(*stored->formula, formula::Syntax::A1);
+        view.input = view.formula;
+    } else {
+        view.input = displayText(stored->value);
     }
     view.style = stored->style;
     return view;
