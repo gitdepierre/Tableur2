@@ -65,6 +65,11 @@ public:
     void insertColumnsAtSelection();
     void deleteRowsAtSelection();
     void deleteColumnsAtSelection();
+    // Find (FR-E08 in part): asks for the text, or finds the next match on the current sheet from the cursor.
+    void findCommand();
+    void findNext();
+    // Sets the text Find Next searches for, without asking (used by tests).
+    void setFindTextForTest(const QString& text) { findText_ = text; }
     // Go to cell (FR-P06): selects a cell or range written in A1 notation.
     void goToCell(const QString& reference);
 
@@ -107,6 +112,7 @@ private:
     QWidget* formulaRow_ = nullptr;
     QAction* statusBarAction_ = nullptr;
     QLabel* selectionSummary_ = nullptr;
+    QString findText_;
 };
 
 }  // namespace tableur::ui

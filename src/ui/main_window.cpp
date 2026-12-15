@@ -146,6 +146,8 @@ MainWindow::MainWindow(QWidget* parent)
     edit->addSeparator();
     addCommand(edit, tr("Select &All"), QKeySequence::SelectAll, [this] { grid_->selectAll(); });
     edit->addSeparator();
+    addCommand(edit, tr("&Find..."), QKeySequence::Find, [this] { findCommand(); });
+    addCommand(edit, tr("Find &Next"), QKeySequence(Qt::Key_F3), [this] { findNext(); });  // Cmd+G is Go to Cell
     addCommand(edit, tr("&Go to Cell..."), QKeySequence(Qt::CTRL | Qt::Key_G), [this] {
         if (!session_->workbook()) return;
         bool ok = false;
@@ -244,6 +246,13 @@ MainWindow::MainWindow(QWidget* parent)
             showFullScreen();
         }
     });
+    QAction* gridlinesAction = view->addAction(tr("Show &Gridlines"));
+    gridlinesAction->setCheckable(true);
+    gridlinesAction->setChecked(true);
+    connect(gridlinesAction, &QAction::toggled, this, [this](bool shown) { grid_->setShowGridlines(shown); });
+    QAction* formulasAction = view->addAction(tr("Show &Formulas"));
+    formulasAction->setCheckable(true);
+    connect(formulasAction, &QAction::toggled, this, [this](bool shown) { grid_->setShowFormulas(shown); });
     statusBarAction_ = view->addAction(tr("&Status Bar"));
     statusBarAction_->setCheckable(true);
     statusBarAction_->setChecked(true);
@@ -692,6 +701,35 @@ void MainWindow::deleteColumnsAtSelection() {
     if (auto done = session_->workbook()->deleteColumns(currentSheet_, area.first.column, count); !done) {
         reportError(tr("Delete columns"), done.error());
     }
+}
+
+void MainWindow::findCommand() {
+    if (!session_->workbook()) return;
+    if (grid_->isEditing() && !grid_->commitEdit()) return;
+    bool ok = false;
+    const QString text = QInputDialog::getText(this, tr("Find"), tr("Find:"), QLineEdit::Normal, findText_, &ok);
+    if (!ok || text.isEmpty()) return;
+    findText_ = text;
+    findNext();
+}
+
+// Moves to the next cell after the cursor whose text contains the search text, wrapping to the start.
+void MainWindow::findNext() {
+    if (!session_->workbook()) return;
+    if (findText_.isEmpty()) {
+        findCommand();
+        return;
+    }
+    const auto match = session_->workbook()->find(currentSheet_, findText_.toUtf8().toStdString(), grid_->currentCell());
+    if (!match) {
+        reportError(tr("Find"), match.error());
+        return;
+    }
+    if (!match.value()) {
+        statusBar()->showMessage(tr("No cell contains \"%1\".").arg(findText_), 5000);
+        return;
+    }
+    grid_->setCurrentCell(*match.value());
 }
 
 void MainWindow::goToCell(const QString& reference) {

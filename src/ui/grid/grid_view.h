@@ -53,6 +53,9 @@ public:
     void clearSelection();
     // Selects every cell of the sheet. The active cell stays where it was, as in spreadsheets.
     void selectAll();
+    // View options (FR-U04). Formulas are shown instead of values; gridlines can be hidden.
+    void setShowGridlines(bool show);
+    void setShowFormulas(bool show);
     // Selects a range, with its first cell as the active cell.
     void selectRange(RangeAddress area);
 
@@ -87,6 +90,8 @@ private:
     void reportFailure(const QString& action, const EngineError& error);
 
     Workbook* book_ = nullptr;
+    bool showGridlines_ = true;
+    bool showFormulas_ = false;
     SheetId sheet_;
     std::optional<ListenerId> listener_;
     CellAddress current_;

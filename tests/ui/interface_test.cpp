@@ -206,6 +206,36 @@ TEST(Status, SummarisesTheSelection) {
     EXPECT_EQ(summary->text(), "Sum: 3   Average: 1.5   Count: 3");
 }
 
+TEST(Find, FindsTheNextCellAndWraps) {
+    QuietWindow window;
+    const SheetId sheet = window.session()->workbook()->sheets().front().id;
+    ASSERT_TRUE(window.session()->workbook()->setCell(sheet, CellAddress{2, 0}, "target").ok());
+    ASSERT_TRUE(window.session()->workbook()->setCell(sheet, CellAddress{5, 1}, "target too").ok());
+    window.grid()->setCurrentCell(CellAddress{0, 0});
+    window.setFindTextForTest("TARGET");
+    window.findNext();
+    EXPECT_EQ(window.grid()->currentCell(), (CellAddress{2, 0}));
+    window.findNext();
+    EXPECT_EQ(window.grid()->currentCell(), (CellAddress{5, 1}));
+    window.findNext();  // wraps to the first match
+    EXPECT_EQ(window.grid()->currentCell(), (CellAddress{2, 0}));
+    EXPECT_EQ(window.failures, 0);
+}
+
+TEST(View, GridlinesAndFormulasAreViewOptions) {
+    QuietWindow window;
+    QAction* gridlines = menuItem(window, "&View", "Show &Gridlines");
+    QAction* formulas = menuItem(window, "&View", "Show &Formulas");
+    ASSERT_NE(gridlines, nullptr);
+    ASSERT_NE(formulas, nullptr);
+    EXPECT_TRUE(gridlines->isChecked());
+    EXPECT_FALSE(formulas->isChecked());
+    formulas->trigger();
+    EXPECT_TRUE(formulas->isChecked());
+    gridlines->trigger();
+    EXPECT_FALSE(gridlines->isChecked());
+}
+
 TEST(Window, MinimiseAndZoomAreInTheWindowMenu) {
     QuietWindow window;
     // The Window menu is built when it opens, so open it first.

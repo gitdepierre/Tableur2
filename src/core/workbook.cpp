@@ -936,6 +936,41 @@ void Workbook::removeChangeListener(ListenerId id) {
 
 // ---- Reading --------------------------------------------------------------------------------
 
+namespace {
+
+std::string asciiLower(std::string_view text) {
+    std::string lower(text);
+    for (char& c : lower) {
+        if (c >= 'A' && c <= 'Z') c = static_cast<char>(c - 'A' + 'a');
+    }
+    return lower;
+}
+
+}  // namespace
+
+Result<std::optional<CellAddress>> Workbook::find(SheetId sheet, std::string_view text, CellAddress from) const {
+    const Impl::SheetEntry* entry = impl_->findSheet(sheet);
+    if (!entry) return error(EngineError::Code::NoSuchSheet, "no sheet with this id");
+    if (text.empty()) return std::optional<CellAddress>{};
+    const std::string needle = asciiLower(text);
+
+    // Stored cells are visited in row order. Cells after `from` come first, then the ones before it.
+    std::vector<CellAddress> candidates;
+    entry->cells.forEach([&](CellAddress at, const StoredCell&) { candidates.push_back(at); });
+    const auto before = [](CellAddress a, CellAddress b) {
+        return a.row != b.row ? a.row < b.row : a.column < b.column;
+    };
+    const auto start = std::find_if(candidates.begin(), candidates.end(), [&](CellAddress at) { return before(from, at); });
+    const std::size_t split = static_cast<std::size_t>(start - candidates.begin());
+    for (std::size_t n = 0; n < candidates.size(); ++n) {
+        const CellAddress at = candidates[(split + n) % candidates.size()];
+        const auto view = cell(sheet, at);
+        if (!view) return view.error();
+        if (asciiLower(view.value().text).find(needle) != std::string::npos) return std::optional<CellAddress>{at};
+    }
+    return std::optional<CellAddress>{};
+}
+
 Result<CellView> Workbook::cell(SheetId sheet, CellAddress at) const {
     const Impl::SheetEntry* entry = impl_->findSheet(sheet);
     if (!entry) return error(EngineError::Code::NoSuchSheet, "no sheet with this id");

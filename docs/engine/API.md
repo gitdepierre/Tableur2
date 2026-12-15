@@ -165,6 +165,12 @@ after the call; it does not read the engine again to find what changed.
 - `clearRange(sheet, area)` removes the content of the cells in the area and keeps their styles. Styles stay
   when cells are cleared, as in spreadsheets. It is one undo step.
 
+## 5b. Find (F12)
+
+- `find(sheet, text, from)` returns the first cell after `from`, in row order, whose display text contains `text`.
+  The match ignores ASCII case only. The search wraps to the start. It returns no cell when nothing matches or the
+  text is empty, and an error for an unknown sheet.
+
 ## 6. Save and recovery (engine-side)
 
 - `save` writes to a temporary file in the same folder, then renames it over the target (FR-F03). An interrupted
@@ -202,6 +208,7 @@ Adopted:
 |---|---|---|
 | 2026-12-15 | Draft created from ADR-0018. | Owner (ADR-0018 validated) |
 | 2026-12-15 | API review rule (section 9) approved. | Owner |
+| 2026-12-15 | F12 (find): `Workbook::find`. Additive. Only ASCII case is folded. | Pending owner review (additive) |
 | 2026-12-15 | F8 (formatting): `StylePatch`, `applyPatch`, `Workbook::formatRange`. Additive. Areas are limited to 1,000,000 cells. | Pending owner review (additive) |
 | 2026-12-15 | F10: `CellView::input`, `copy`, `paste`, `pasteText`, `clearRange`, `ClipboardCell`, `ClipboardPayload`. Additive. Paste shifts relative references and keeps `$` parts. | Pending owner review (additive) |
 | 2026-12-15 | F8: `CellStyle`, `NumberFormat`, `HorizontalAlign`, `Workbook::style`, `setStyle`. `CellView.text` now uses the number format. Styles are saved as ODS automatic styles and data styles. Additive. CSV export writes formatted text. | Pending owner review (additive) |

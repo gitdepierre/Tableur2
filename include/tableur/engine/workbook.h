@@ -4,7 +4,9 @@
 #include <filesystem>
 #include <functional>
 #include <memory>
+#include <optional>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include "tableur/engine/address.h"
@@ -150,6 +152,11 @@ public:
 
     // Change notifications. After each successful command, each listener receives one ChangeSet
     // before the call returns. The listener runs on the calling thread.
+    // Find (FR-P06 and FR-E08 in part): the first cell after `from`, in row order, whose display text contains
+    // `text`, ignoring ASCII case. The search wraps to the start of the sheet. Returns nullopt when nothing
+    // matches. An empty text matches nothing.
+    Result<std::optional<CellAddress>> find(SheetId sheet, std::string_view text, CellAddress from) const;
+
     ListenerId addChangeListener(ChangeListener listener);
     void removeChangeListener(ListenerId id);
 

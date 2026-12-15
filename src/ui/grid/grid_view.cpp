@@ -153,6 +153,16 @@ void GridView::moveCursor(int rowStep, int columnStep, bool extend) {
 }
 
 // Moves the cursor and keeps the anchor, so the range runs from the anchor to the cursor.
+void GridView::setShowGridlines(bool show) {
+    showGridlines_ = show;
+    viewport()->update();
+}
+
+void GridView::setShowFormulas(bool show) {
+    showFormulas_ = show;
+    viewport()->update();
+}
+
 void GridView::selectRange(RangeAddress area) {
     setCurrentCell(area.first);
     extendSelectionTo(area.last);
@@ -244,7 +254,7 @@ void GridView::paintCells(QPainter& painter, int firstColumn, int lastColumn, in
             const GridGeometry::Rect rect = GridGeometry::cellRect(at);
             const QRect screen(GridGeometry::kHeaderWidth + rect.x - offsetX, GridGeometry::kHeaderHeight + rect.y - offsetY,
                                rect.width, rect.height);
-            painter.drawRect(screen.adjusted(0, 0, -1, -1));
+            if (showGridlines_) painter.drawRect(screen.adjusted(0, 0, -1, -1));
 
             const std::size_t index = static_cast<std::size_t>((row - firstRow) * columns + (column - firstColumn));
             if (!book_ || index >= cells.size()) continue;
@@ -253,7 +263,9 @@ void GridView::paintCells(QPainter& painter, int firstColumn, int lastColumn, in
             if (style.fillColor) painter.fillRect(screen.adjusted(1, 1, 0, 0), colourOf(*style.fillColor));
             if (contains(selected, at)) painter.fillRect(screen.adjusted(1, 1, 0, 0), kSelectionTint);
 
-            if (cell.text.empty()) continue;
+            // With Show Formulas on, a formula cell shows its formula rather than its value.
+            const std::string& shown = showFormulas_ && !cell.formula.empty() ? cell.formula : cell.text;
+            if (shown.empty()) continue;
             QFont font = painter.font();
             font.setBold(style.bold);
             font.setItalic(style.italic);
@@ -261,7 +273,7 @@ void GridView::paintCells(QPainter& painter, int firstColumn, int lastColumn, in
             painter.setPen(colourOf(style.textColor));
             const Qt::Alignment align = alignmentFor(style, cell.kind) | Qt::AlignVCenter;
             painter.drawText(screen.adjusted(kTextMargin, 0, -kTextMargin, 0), align | Qt::TextSingleLine,
-                             QString::fromStdString(cell.text));
+                             QString::fromStdString(shown));
             painter.setPen(kGridLine);
         }
     }
