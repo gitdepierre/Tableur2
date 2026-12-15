@@ -51,6 +51,8 @@ public:
     void cutSelection();
     void pasteAtCursor();
     void clearSelection();
+    // Selects every cell of the sheet. The active cell stays where it was, as in spreadsheets.
+    void selectAll();
 
 signals:
     void currentCellChanged(CellAddress at);

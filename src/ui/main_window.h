@@ -9,6 +9,8 @@ class QAction;
 class QLabel;
 class QLineEdit;
 class QTabBar;
+class QToolBar;
+class QWidget;
 class QTimer;
 
 namespace tableur::ui {
@@ -49,6 +51,10 @@ public:
     void toggleItalic();
     void chooseTextColour();
     void chooseFillColour();
+    // Sheets (FR-W01): add, rename and delete the current sheet. Deletes are undoable, so there is no confirmation.
+    void addSheet();
+    void renameCurrentSheet(const QString& name);
+    void deleteCurrentSheet();
 
 protected:
     void closeEvent(QCloseEvent* event) override;
@@ -80,6 +86,9 @@ private:
     QAction* redoAction_;
     SheetId currentSheet_;
     QTimer* autosave_;
+    QToolBar* toolbar_ = nullptr;
+    QWidget* formulaRow_ = nullptr;
+    QAction* statusBarAction_ = nullptr;
 };
 
 }  // namespace tableur::ui

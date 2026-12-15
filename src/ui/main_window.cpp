@@ -18,11 +18,16 @@
 #include <QMessageBox>
 #include <QPushButton>
 #include <QStatusBar>
+#include <QInputDialog>
 #include <QTabBar>
 #include <QTimer>
+#include <QToolBar>
+#include <QApplication>
+#include <QStyle>
 #include <QVBoxLayout>
 #include <QVariant>
 
+#include <algorithm>
 #include <filesystem>
 
 #include "csv_options_dialog.h"
@@ -71,22 +76,25 @@ MainWindow::MainWindow(QWidget* parent)
     setWindowTitle(tr("Tableur"));
     resize(1000, 640);
 
-    // Adds a menu command with a standard shortcut. The shortcut is the platform's own.
+    // Adds a menu command. Its tooltip names the shortcut, and the same action is used by the toolbar.
     const auto addCommand = [this](QMenu* menu, const QString& text, const QKeySequence& key, auto slot) {
         QAction* action = menu->addAction(text);
         action->setShortcut(key);
+        QString tip = QString(text).remove(QLatin1Char('&')).remove(QStringLiteral("..."));
+        if (!key.isEmpty()) tip += QStringLiteral(" (%1)").arg(key.toString(QKeySequence::NativeText));
+        action->setToolTip(tip);
         connect(action, &QAction::triggered, this, slot);
         return action;
     };
 
     QMenu* file = menuBar()->addMenu(tr("&File"));
-    addCommand(file, tr("&New"), QKeySequence::New, [this] { newDocument(); });
-    addCommand(file, tr("&Open..."), QKeySequence::Open, [this] { openDocument(); });
+    QAction* newAction = addCommand(file, tr("&New"), QKeySequence::New, [this] { newDocument(); });
+    QAction* openAction = addCommand(file, tr("&Open..."), QKeySequence::Open, [this] { openDocument(); });
     file->addSeparator();
     addCommand(file, tr("&Import Text (CSV, TSV)..."), QKeySequence(), [this] { importCsv(); });
     addCommand(file, tr("&Export Text (CSV, TSV)..."), QKeySequence(), [this] { exportCsv(); });
     file->addSeparator();
-    addCommand(file, tr("&Save"), QKeySequence::Save, [this] { saveDocument(); });
+    QAction* saveAction = addCommand(file, tr("&Save"), QKeySequence::Save, [this] { saveDocument(); });
     addCommand(file, tr("Save &As..."), QKeySequence::SaveAs, [this] { saveDocumentAs(); });
     file->addSeparator();
     addCommand(file, tr("&Quit"), QKeySequence::Quit, [this] { close(); });
@@ -96,49 +104,54 @@ MainWindow::MainWindow(QWidget* parent)
     undoAction_ = addCommand(edit, tr("&Undo"), QKeySequence::Undo, [this] { undo(); });
     redoAction_ = addCommand(edit, tr("&Redo"), QKeySequence::Redo, [this] { redo(); });
     edit->addSeparator();
-    addCommand(edit, tr("Cu&t"), QKeySequence::Cut, [this] { grid_->cutSelection(); });
-    addCommand(edit, tr("&Copy"), QKeySequence::Copy, [this] { grid_->copySelection(); });
-    addCommand(edit, tr("&Paste"), QKeySequence::Paste, [this] { grid_->pasteAtCursor(); });
+    QAction* cutAction = addCommand(edit, tr("Cu&t"), QKeySequence::Cut, [this] { grid_->cutSelection(); });
+    QAction* copyAction = addCommand(edit, tr("&Copy"), QKeySequence::Copy, [this] { grid_->copySelection(); });
+    QAction* pasteAction = addCommand(edit, tr("&Paste"), QKeySequence::Paste, [this] { grid_->pasteAtCursor(); });
     addCommand(edit, tr("Clear &Contents"), QKeySequence::Delete, [this] { grid_->clearSelection(); });
+    edit->addSeparator();
+    addCommand(edit, tr("Select &All"), QKeySequence::SelectAll, [this] { grid_->selectAll(); });
 
     QMenu* format = menuBar()->addMenu(tr("F&ormat"));
-    addCommand(format, tr("&Bold"), QKeySequence(Qt::CTRL | Qt::Key_B), [this] { toggleBold(); });
-    addCommand(format, tr("&Italic"), QKeySequence(Qt::CTRL | Qt::Key_I), [this] { toggleItalic(); });
+    QAction* boldAction = addCommand(format, tr("&Bold"), QKeySequence(Qt::CTRL | Qt::Key_B), [this] { toggleBold(); });
+    QAction* italicAction =
+        addCommand(format, tr("&Italic"), QKeySequence(Qt::CTRL | Qt::Key_I), [this] { toggleItalic(); });
     format->addSeparator();
-    addCommand(format, tr("Align &Left"), QKeySequence(), [this] {
+    QAction* alignLeft = addCommand(format, tr("Align &Left"), QKeySequence(), [this] {
         StylePatch patch;
         patch.align = HorizontalAlign::Left;
         formatSelection(patch);
     });
-    addCommand(format, tr("Align &Centre"), QKeySequence(), [this] {
+    QAction* alignCentre = addCommand(format, tr("Align &Centre"), QKeySequence(), [this] {
         StylePatch patch;
         patch.align = HorizontalAlign::Center;
         formatSelection(patch);
     });
-    addCommand(format, tr("Align &Right"), QKeySequence(), [this] {
+    QAction* alignRight = addCommand(format, tr("Align &Right"), QKeySequence(), [this] {
         StylePatch patch;
         patch.align = HorizontalAlign::Right;
         formatSelection(patch);
     });
     format->addSeparator();
-    addCommand(format, tr("&General Number"), QKeySequence(), [this] {
+    QAction* numberGeneral = addCommand(format, tr("&General Number"), QKeySequence(), [this] {
         StylePatch patch;
         patch.number = NumberFormat{};
         formatSelection(patch);
     });
-    addCommand(format, tr("&Number (2 decimals)"), QKeySequence(), [this] {
+    QAction* numberFixed = addCommand(format, tr("&Number (2 decimals)"), QKeySequence(), [this] {
         StylePatch patch;
         patch.number = NumberFormat{NumberFormatKind::Fixed, 2, true};
         formatSelection(patch);
     });
-    addCommand(format, tr("&Percent"), QKeySequence(), [this] {
+    QAction* numberPercent = addCommand(format, tr("&Percent"), QKeySequence(), [this] {
         StylePatch patch;
         patch.number = NumberFormat{NumberFormatKind::Percent, 0, false};
         formatSelection(patch);
     });
     format->addSeparator();
-    addCommand(format, tr("&Text Colour..."), QKeySequence(), [this] { chooseTextColour(); });
-    addCommand(format, tr("&Background Colour..."), QKeySequence(), [this] { chooseFillColour(); });
+    QAction* textColour =
+        addCommand(format, tr("&Text Colour..."), QKeySequence(), [this] { chooseTextColour(); });
+    QAction* fillColour =
+        addCommand(format, tr("&Background Colour..."), QKeySequence(), [this] { chooseFillColour(); });
     addCommand(format, tr("No &Background"), QKeySequence(), [this] {
         StylePatch patch;
         patch.clearFill = true;
@@ -156,6 +169,77 @@ MainWindow::MainWindow(QWidget* parent)
         formatSelection(patch);
     });
 
+    QMenu* sheet = menuBar()->addMenu(tr("&Sheet"));
+    addCommand(sheet, tr("&Add Sheet"), QKeySequence(), [this] { addSheet(); });
+    addCommand(sheet, tr("&Rename Sheet..."), QKeySequence(), [this] {
+        if (!session_->workbook()) return;
+        bool ok = false;
+        const QString current = tabs_->tabText(tabs_->currentIndex());
+        const QString name = QInputDialog::getText(this, tr("Rename Sheet"), tr("Sheet name:"), QLineEdit::Normal,
+                                                   current, &ok);
+        if (ok) renameCurrentSheet(name);
+    });
+    addCommand(sheet, tr("&Delete Sheet"), QKeySequence(), [this] { deleteCurrentSheet(); });
+
+    QMenu* view = menuBar()->addMenu(tr("&View"));
+    QAction* formulaBarAction = view->addAction(tr("&Formula Bar"));
+    formulaBarAction->setCheckable(true);
+    formulaBarAction->setChecked(true);
+    connect(formulaBarAction, &QAction::toggled, this, [this](bool shown) { formulaRow_->setVisible(shown); });
+    statusBarAction_ = view->addAction(tr("&Status Bar"));
+    statusBarAction_->setCheckable(true);
+    statusBarAction_->setChecked(true);
+    connect(statusBarAction_, &QAction::toggled, this, [this](bool shown) { statusBar()->setVisible(shown); });
+
+    QMenu* window = menuBar()->addMenu(tr("&Window"));
+    addCommand(window, tr("&Minimise"), QKeySequence(Qt::CTRL | Qt::Key_M), [this] { showMinimized(); });
+    addCommand(window, tr("&Zoom"), QKeySequence(), [this] {
+        if (isMaximized()) {
+            showNormal();
+        } else {
+            showMaximized();
+        }
+    });
+
+    // The toolbar holds the most used commands. Each button is the same action as its menu item.
+    toolbar_ = new QToolBar(tr("Toolbar"), this);
+    toolbar_->setObjectName("mainToolBar");
+    toolbar_->setToolButtonStyle(Qt::ToolButtonTextUnderIcon);
+    toolbar_->setMovable(false);
+    // The toolbar label is short; a button without a standard icon shows its label only.
+    const auto labelled = [](QAction* action, const QString& label, QStyle::StandardPixmap icon = {},
+                             bool hasIcon = false) {
+        action->setIconText(label);
+        if (hasIcon) action->setIcon(QApplication::style()->standardIcon(icon));
+        return action;
+    };
+    toolbar_->addAction(labelled(newAction, tr("New"), QStyle::SP_FileIcon, true));
+    toolbar_->addAction(labelled(openAction, tr("Open"), QStyle::SP_DialogOpenButton, true));
+    toolbar_->addAction(labelled(saveAction, tr("Save"), QStyle::SP_DialogSaveButton, true));
+    toolbar_->addSeparator();
+    toolbar_->addAction(labelled(undoAction_, tr("Undo"), QStyle::SP_ArrowBack, true));
+    toolbar_->addAction(labelled(redoAction_, tr("Redo"), QStyle::SP_ArrowForward, true));
+    toolbar_->addSeparator();
+    toolbar_->addAction(labelled(cutAction, tr("Cut")));
+    toolbar_->addAction(labelled(copyAction, tr("Copy")));
+    toolbar_->addAction(labelled(pasteAction, tr("Paste")));
+    toolbar_->addSeparator();
+    toolbar_->addAction(labelled(boldAction, tr("B")));
+    toolbar_->addAction(labelled(italicAction, tr("I")));
+    toolbar_->addSeparator();
+    toolbar_->addAction(labelled(alignLeft, tr("Left")));
+    toolbar_->addAction(labelled(alignCentre, tr("Centre")));
+    toolbar_->addAction(labelled(alignRight, tr("Right")));
+    toolbar_->addSeparator();
+    toolbar_->addAction(labelled(textColour, tr("A")));
+    toolbar_->addAction(labelled(fillColour, tr("Fill")));
+    toolbar_->addSeparator();
+    toolbar_->addAction(labelled(numberGeneral, tr("General")));
+    toolbar_->addAction(labelled(numberFixed, tr("0.00")));
+    toolbar_->addAction(labelled(numberPercent, tr("%")));
+    addToolBar(toolbar_);
+    view->addAction(toolbar_->toggleViewAction());
+
     // Sheet tabs, then the name box and formula bar, then the grid. The cell line is in the status bar.
     tabs_->setObjectName("sheetTabs");
     tabs_->setExpanding(false);
@@ -164,7 +248,8 @@ MainWindow::MainWindow(QWidget* parent)
     formulaBar_->installEventFilter(this);
     nameBox_->setObjectName("nameBox");
     nameBox_->setMinimumWidth(80);
-    auto* formulaRow = new QHBoxLayout;
+    formulaRow_ = new QWidget(this);
+    auto* formulaRow = new QHBoxLayout(formulaRow_);
     formulaRow->setContentsMargins(4, 2, 4, 2);
     formulaRow->addWidget(nameBox_);
     formulaRow->addWidget(formulaBar_, 1);
@@ -173,7 +258,7 @@ MainWindow::MainWindow(QWidget* parent)
     layout->setContentsMargins(0, 0, 0, 0);
     layout->setSpacing(0);
     layout->addWidget(tabs_);
-    layout->addLayout(formulaRow);
+    layout->addWidget(formulaRow_);
     layout->addWidget(grid_, 1);
     setCentralWidget(central);
 
@@ -393,6 +478,47 @@ void MainWindow::chooseFillColour() {
     StylePatch patch;
     patch.fillColor = static_cast<std::uint32_t>(colour.rgb() & 0xFFFFFF);
     formatSelection(patch);
+}
+
+void MainWindow::addSheet() {
+    Workbook* book = session_->workbook();
+    if (!book) return;
+    if (grid_->isEditing() && !grid_->commitEdit()) return;
+    // The first free name in the series Sheet1, Sheet2, ...
+    const auto existing = book->sheets();
+    std::string name;
+    for (int number = static_cast<int>(existing.size()) + 1;; ++number) {
+        name = "Sheet" + std::to_string(number);
+        const bool taken = std::any_of(existing.begin(), existing.end(),
+                                       [&](const SheetInfo& info) { return info.name == name; });
+        if (!taken) break;
+    }
+    auto added = book->addSheet(name);
+    if (!added) {
+        reportError(tr("Add sheet"), added.error());
+        return;
+    }
+    currentSheet_ = added.value();  // the new sheet is shown
+    refreshSheets();
+}
+
+void MainWindow::renameCurrentSheet(const QString& name) {
+    Workbook* book = session_->workbook();
+    if (!book) return;
+    if (auto renamed = book->renameSheet(currentSheet_, name.trimmed().toStdString()); !renamed) {
+        reportError(tr("Rename sheet"), renamed.error());
+    }
+    refreshSheets();
+}
+
+void MainWindow::deleteCurrentSheet() {
+    Workbook* book = session_->workbook();
+    if (!book) return;
+    if (grid_->isEditing() && !grid_->commitEdit()) return;
+    if (auto removed = book->removeSheet(currentSheet_); !removed) {
+        reportError(tr("Delete sheet"), removed.error());
+    }
+    refreshSheets();  // when the sheet is gone, the first sheet is shown
 }
 
 void MainWindow::closeEvent(QCloseEvent* event) {

@@ -153,6 +153,19 @@ void GridView::moveCursor(int rowStep, int columnStep, bool extend) {
 }
 
 // Moves the cursor and keeps the anchor, so the range runs from the anchor to the cursor.
+void GridView::selectAll() {
+    if (!book_) return;
+    const CellAddress last{kMaxRows - 1, kMaxColumns - 1};
+    const CellAddress first{0, 0};
+    if (current_ == first && anchor_ == last) return;
+    // The anchor is the far corner and the active cell stays at A1, so the selection covers the whole sheet.
+    anchor_ = last;
+    current_ = first;
+    ensureVisible(first);
+    viewport()->update();
+    emit currentCellChanged(first);
+}
+
 void GridView::extendSelectionTo(CellAddress at) {
     if (at == current_) return;
     const CellAddress anchor = anchor_;

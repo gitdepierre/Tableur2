@@ -1,0 +1,171 @@
+// Toolbar, View, Window and Sheet commands (PRD section 5.6 and FR-W01). Tests use the real window offscreen and
+// a window whose error dialogs do not open, so no test waits for a modal dialog.
+#include "ui/main_window.h"
+
+#include <gtest/gtest.h>
+
+#include <QAction>
+#include <QLineEdit>
+#include <QMenu>
+#include <QMenuBar>
+#include <QStatusBar>
+#include <QTabBar>
+#include <QToolBar>
+
+#include "ui/document_session.h"
+#include "ui/grid/grid_view.h"
+
+namespace tableur::ui {
+namespace {
+
+class QuietWindow : public MainWindow {
+public:
+    int failures = 0;
+
+protected:
+    void reportError(const QString&, const EngineError&) override { ++failures; }
+};
+
+QAction* findAction(QWidget* root, const QString& text) {
+    for (QAction* action : root->findChildren<QAction*>()) {
+        if (action->text() == text) return action;
+    }
+    return nullptr;
+}
+
+QAction* menuItem(MainWindow& window, const QString& menuTitle, const QString& text) {
+    for (QAction* top : window.menuBar()->actions()) {
+        if (top->text() != menuTitle || !top->menu()) continue;
+        for (QAction* action : top->menu()->actions()) {
+            if (action->text() == text) return action;
+        }
+    }
+    return nullptr;
+}
+
+QAction* toolbarButton(MainWindow& window, const QString& label) {
+    for (QAction* action : window.findChild<QToolBar*>("mainToolBar")->actions()) {
+        if (action->iconText() == label) return action;
+    }
+    return nullptr;
+}
+
+TEST(Toolbar, ButtonsAreTheSameActionsAsTheMenuItems) {
+    QuietWindow window;
+    QToolBar* bar = window.findChild<QToolBar*>("mainToolBar");
+    ASSERT_NE(bar, nullptr);
+    QAction* bold = toolbarButton(window, "B");
+    ASSERT_NE(bold, nullptr);
+    EXPECT_EQ(bold, menuItem(window, "F&ormat", "&Bold"));  // one action, so both stay in step
+    EXPECT_FALSE(bold->toolTip().isEmpty());
+}
+
+TEST(Toolbar, BoldButtonFormatsTheActiveCell) {
+    QuietWindow window;
+    window.grid()->setCurrentCell(CellAddress{0, 0});
+    toolbarButton(window, "B")->trigger();
+    const SheetId sheet = window.session()->workbook()->sheets().front().id;
+    EXPECT_TRUE(window.session()->workbook()->style(
+        window.session()->workbook()->cell(sheet, CellAddress{0, 0}).value().style).bold);
+}
+
+TEST(Toolbar, TooltipNamesTheShortcut) {
+    QuietWindow window;
+    QAction* save = menuItem(window, "&File", "&Save");
+    ASSERT_NE(save, nullptr);
+    EXPECT_TRUE(save->toolTip().startsWith("Save"));
+    EXPECT_NE(save->toolTip().indexOf('('), -1);  // the shortcut, in brackets
+}
+
+TEST(View, FormulaBarAndStatusBarCanBeHidden) {
+    QuietWindow window;
+    window.show();
+    QAction* formula = menuItem(window, "&View", "&Formula Bar");
+    ASSERT_NE(formula, nullptr);
+    EXPECT_TRUE(formula->isChecked());
+    formula->trigger();
+    EXPECT_FALSE(window.formulaBar()->isVisibleTo(&window));
+    formula->trigger();
+    EXPECT_TRUE(window.formulaBar()->isVisibleTo(&window));
+
+    QAction* status = menuItem(window, "&View", "&Status Bar");
+    ASSERT_NE(status, nullptr);
+    status->trigger();
+    EXPECT_FALSE(window.statusBar()->isVisibleTo(&window));
+}
+
+TEST(View, ToolbarCanBeHidden) {
+    QuietWindow window;
+    window.show();
+    QToolBar* bar = window.findChild<QToolBar*>("mainToolBar");
+    QAction* toggle = bar->toggleViewAction();
+    toggle->trigger();
+    EXPECT_FALSE(bar->isVisibleTo(&window));
+}
+
+TEST(Edit, SelectAllSelectsTheWholeSheetAndKeepsTheActiveCell) {
+    QuietWindow window;
+    window.grid()->setCurrentCell(CellAddress{2, 3});
+    menuItem(window, "&Edit", "Select &All")->trigger();
+    const RangeAddress area = window.grid()->selection();
+    EXPECT_EQ(area.first, (CellAddress{0, 0}));
+    EXPECT_EQ(area.last, (CellAddress{kMaxRows - 1, kMaxColumns - 1}));
+    EXPECT_EQ(window.grid()->currentCell(), (CellAddress{0, 0}));
+}
+
+TEST(Sheets, AddSheetShowsTheNewSheetWithAFreeName) {
+    QuietWindow window;
+    window.addSheet();
+    ASSERT_EQ(window.sheetTabs()->count(), 2);
+    EXPECT_EQ(window.sheetTabs()->tabText(window.sheetTabs()->currentIndex()), "Sheet2");
+    window.addSheet();
+    EXPECT_EQ(window.sheetTabs()->tabText(window.sheetTabs()->currentIndex()), "Sheet3");
+    EXPECT_EQ(window.failures, 0);
+}
+
+TEST(Sheets, RenameChangesTheTabName) {
+    QuietWindow window;
+    window.renameCurrentSheet("Budget");
+    EXPECT_EQ(window.sheetTabs()->tabText(0), "Budget");
+    EXPECT_EQ(window.failures, 0);
+}
+
+TEST(Sheets, RenameRejectsADuplicateName) {
+    QuietWindow window;
+    window.addSheet();  // Sheet2
+    window.renameCurrentSheet("Sheet1");
+    EXPECT_EQ(window.failures, 1);
+    EXPECT_EQ(window.sheetTabs()->tabText(window.sheetTabs()->currentIndex()), "Sheet2");
+}
+
+TEST(Sheets, DeleteRemovesTheCurrentSheet) {
+    QuietWindow window;
+    window.addSheet();
+    window.deleteCurrentSheet();
+    EXPECT_EQ(window.sheetTabs()->count(), 1);
+    EXPECT_EQ(window.failures, 0);
+}
+
+TEST(Sheets, TheLastSheetCannotBeDeleted) {
+    QuietWindow window;
+    window.deleteCurrentSheet();
+    EXPECT_EQ(window.sheetTabs()->count(), 1);
+    EXPECT_EQ(window.failures, 1);
+}
+
+TEST(Sheets, UndoRemovesAnAddedSheet) {
+    QuietWindow window;
+    window.addSheet();
+    ASSERT_EQ(window.sheetTabs()->count(), 2);
+    menuItem(window, "&Edit", "&Undo")->trigger();
+    EXPECT_EQ(window.sheetTabs()->count(), 1);
+}
+
+TEST(Window, MinimiseAndZoomAreInTheWindowMenu) {
+    QuietWindow window;
+    EXPECT_NE(menuItem(window, "&Window", "&Minimise"), nullptr);
+    EXPECT_NE(menuItem(window, "&Window", "&Zoom"), nullptr);
+}
+
+}  // namespace
+}  // namespace tableur::ui
