@@ -44,6 +44,10 @@ public:
     // The folder defaults to the application's data folder and can be changed (tests use a temporary one).
     QString recoveryFolder() const { return recoveryFolder_; }
     void setRecoveryFolder(const QString& folder);
+    // Backup copies (FR-F10): before a save overwrites a file, the old file is kept in the backup folder. The
+    // newest copies are kept; older ones are removed.
+    void setBackupFolder(const QString& folder);
+    QString backupFolder() const { return backupFolder_; }
     Result<void> writeRecoveryCopy();
     void discardRecoveryCopy();
     // Recovery copies that were left behind, newest first.
@@ -63,6 +67,8 @@ private:
     std::unique_ptr<Workbook> workbook_;
     QString path_;
     QString recoveryFolder_;
+    QString backupFolder_;
+    Result<void> backUpBeforeOverwrite(const QString& target);
     QString recoveryFile_;     // this workbook's copy, a file name inside recoveryFolder_; empty until written
     bool recovered_ = false;   // the workbook was recovered and has not been saved
 };

@@ -19,9 +19,37 @@ std::filesystem::path toPath(const QString& file) {
 
 }  // namespace
 
+namespace {
+
+constexpr int kBackupsKept = 5;
+
+}  // namespace
+
 DocumentSession::DocumentSession(QObject* parent)
     : QObject(parent),
-      recoveryFolder_(QStandardPaths::writableLocation(QStandardPaths::AppDataLocation) + "/recovery") {}
+      recoveryFolder_(QStandardPaths::writableLocation(QStandardPaths::AppDataLocation) + "/recovery"),
+      backupFolder_(QStandardPaths::writableLocation(QStandardPaths::AppDataLocation) + "/backups") {}
+
+void DocumentSession::setBackupFolder(const QString& folder) {
+    backupFolder_ = folder;
+}
+
+// Keeps a copy of the file that a save is about to overwrite, named after the document and the time.
+Result<void> DocumentSession::backUpBeforeOverwrite(const QString& target) {
+    if (!QFileInfo::exists(target)) return {};
+    if (!QDir().mkpath(backupFolder_)) return EngineError{EngineError::Code::IoFailed, "cannot create the backup folder"};
+    const QString base = QFileInfo(target).completeBaseName();
+    // Two saves in the same millisecond would give the same name, so a number is added when the name is taken.
+    const QString stamp = base + "-" + QDateTime::currentDateTime().toString(QStringLiteral("yyyyMMdd-HHmmss-zzz"));
+    QString copy = backupFolder_ + "/" + stamp + ".ods";
+    for (int n = 2; QFileInfo::exists(copy); ++n) copy = backupFolder_ + "/" + stamp + "-" + QString::number(n) + ".ods";
+    if (!QFile::copy(target, copy)) return EngineError{EngineError::Code::IoFailed, "the backup copy could not be written"};
+
+    // Timestamps sort by name, so the oldest copies come first in the list.
+    const QStringList copies = QDir(backupFolder_).entryList({base + "-*.ods"}, QDir::Files, QDir::Name);
+    for (int i = 0; i < copies.size() - kBackupsKept; ++i) QFile::remove(backupFolder_ + "/" + copies.at(i));
+    return {};
+}
 
 bool DocumentSession::hasUnsavedChanges() const {
     return recovered_ || (workbook_ && workbook_->hasUnsavedChanges());
@@ -91,6 +119,7 @@ Result<void> DocumentSession::save() {
     if (path_.isEmpty() || !workbook_) {
         return EngineError{EngineError::Code::IoFailed, "the workbook has no file yet"};
     }
+    if (auto backed = backUpBeforeOverwrite(path_); !backed) return backed.error();
     if (auto saved = workbook_->save(toPath(path_)); !saved) return saved.error();
     recovered_ = false;
     discardRecoveryCopy();
@@ -109,6 +138,7 @@ Result<void> DocumentSession::saveAs(const QString& file) {
     if (!workbook_) return EngineError{EngineError::Code::IoFailed, "there is no workbook to save"};
     QString target = file;
     if (QFileInfo(target).suffix().isEmpty()) target += ".ods";
+    if (auto backed = backUpBeforeOverwrite(target); !backed) return backed.error();
     if (auto saved = workbook_->save(toPath(target)); !saved) return saved.error();
     path_ = target;
     recovered_ = false;

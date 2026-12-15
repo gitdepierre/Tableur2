@@ -30,7 +30,7 @@ Rules that apply to every milestone:
 | F9 | Fake engine and UI shell | `tests/fakes` fake workbook passing the same contract tests. Qt Widgets window, grid, and menus built on the public API only. Note: UI tests run on the real engine offscreen; the fake passes the same contract tests. | Done |
 | F10 | Editing UI | Grid selection, cell and formula bar editing, copy and paste, undo and redo from the UI. | Done |
 | F11 | MVP check | Key flows in [PRD section 9](PRD.md) checked on screen. Tag `v0.1.0`. In progress: flows 1, 3, 4, 5 and 6 run in tests and on screen. Flow 2 needs LibreOffice. The v0.1.0 tag waits for it. | In progress |
-| F12 | P1 interface and workbook gaps | The PRD P1 requirements F11 did not cover. Listed in section 3. | Planned |
+| F12 | P1 interface and workbook gaps | The PRD P1 requirements F11 did not cover. Listed in section 3. | In progress |
 
 Phase P2 (Calc parity for daily work) and P3 (advanced features) follow after F11, one milestone list per phase, and
 are planned when P1 is done.
@@ -46,24 +46,27 @@ are planned when P1 is done.
 
 ## 3. F12: P1 gaps still open
 
-F11 was marked in progress before these were checked. The window now has a toolbar (FR-U07, FR-U08), and the
-Edit, Format, View, Window and Sheet menus, with sheet add, rename and delete. The items below are P1 requirements
-that are still missing. Each needs its own change, and engine work first where marked.
+Done in F12 so far: toolbar (FR-U07, FR-U08), View, Window and Sheet menus with sheet add, rename and delete,
+Select All, insert and delete rows and columns, Go to Cell, status bar summary (FR-U12), one window per document
+with the Window list (FR-W03, FR-U05), Open Recent (FR-F12), Close, Save a Copy, Full Screen, Find and Find Next,
+Show Gridlines and Show Formulas, Fill Down and Fill Right, Clear Formats, backup copies before a save (FR-F10,
+the last five kept).
 
-| Area | Missing (PRD ref) | Engine work |
+Still open. Items marked *engine* need new engine API first.
+
+| Area | Missing (PRD ref) | Notes |
 |---|---|---|
-| Documents | One window per document, and the Window menu lists them (FR-W03). New replaces the current document today. Open Recent (FR-F12). Close. Save a Copy. Document properties (FR-W04). | None |
-| Export and print | Export PDF, HTML, Markdown, Flat ODS (FR-U02). Print and Page Setup. | Export formats |
-| Fonts and text | Font family and size, underline, strikethrough, super- and subscript (FR-S01). Borders, wrap text, vertical alignment (FR-S04). Toolbar buttons for these. | Yes: CellStyle has no font or underline |
-| Layout | Column width and row height by dragging or typing, with auto-fit (FR-S11). Hide and show rows and columns (FR-E12). | Yes: sizes are not stored |
-| Structure in the UI | Insert and delete rows and columns (the engine has them). Sheet rename by double-click, reorder, duplicate, hide (FR-W01). | None |
-| Edit | Paste Special, Delete, Find and Replace (FR-E08), Fill, Go to cell Cmd+G (FR-P06). | None |
-| View | Zoom 10% to 400% (FR-P05), Freeze Panes, Show Gridlines, Show Formulas, Show Headers, Full Screen, Dark appearance (FR-U04). | None |
-| Status bar | Selection sum, average and count (FR-U12). | None |
-| Input | Dates and times, and locale-aware number input (FR-E01). | Yes: date formats |
-| Files | Backup copy before each save, with a set number of copies (FR-F10). A configurable recovery interval (FR-F11). Warning for a newer or partly supported file (FR-F13, FR-F14). | None |
+| Fonts and text | Font family and size, underline, strikethrough, super- and subscript (FR-S01). Borders, wrap text, vertical alignment (FR-S04). | *engine*: CellStyle has none of these. Toolbar buttons follow. |
+| Layout | Column width and row height, by dragging or typing, with auto-fit (FR-S11). Hide and show rows and columns (FR-E12). | *engine*: sizes are not stored. The grid uses fixed sizes. |
+| View | Zoom 10% to 400% (FR-P05). Freeze Panes. Show Headers. Dark appearance (FR-U04). Split Window. | Show Headers needs the grid geometry to take the header size as a value. |
+| Sheets | Reorder, duplicate, hide and unhide sheets, tab colour, rename by double-click (FR-W01). | *engine*: no sheet copy or hide. |
+| Edit | Paste Special. Delete (as a separate command from Clear Contents). Find and Replace (FR-E08). | Fill is one undo step per row or column, not one per fill. |
+| Export and print | Export PDF, HTML, Markdown, Flat ODS (FR-U02). Print and Page Setup. | |
+| Documents | Document properties (FR-W04). Save recovery interval setting and backup count setting (FR-F10, FR-F11). | |
+| Input | Dates and times, and locale-aware number input (FR-E01). | *engine*: date formats. |
+| Files | Warning for a newer or partly supported file (FR-F13, FR-F14). | |
 | Formulas | The full core function set (FR-M05) is not confirmed in the UI. | Check |
-| Checks | Flow 2 (LibreOffice) and the `v0.1.0` tag. | None |
+| Checks | Flow 2 (LibreOffice) and the `v0.1.0` tag. | |
 
 ## 4. Change log
 

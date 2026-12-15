@@ -68,6 +68,11 @@ public:
     // Find (FR-E08 in part): asks for the text, or finds the next match on the current sheet from the cursor.
     void findCommand();
     void findNext();
+    // Fill (FR-E12 family): copies the top row down, or the left column right, into the selection. Each copied
+    // row or column is its own undo step, because the engine records one paste per call.
+    void fillDown();
+    void fillRight();
+    void clearFormats();
     // Sets the text Find Next searches for, without asking (used by tests).
     void setFindTextForTest(const QString& text) { findText_ = text; }
     // Go to cell (FR-P06): selects a cell or range written in A1 notation.

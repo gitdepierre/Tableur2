@@ -91,5 +91,30 @@ TEST_F(RecoveryTest, DiscardRemovesEveryCopy) {
     EXPECT_TRUE(session.recoveryFiles().isEmpty());
 }
 
+TEST_F(RecoveryTest, SavingOverAFileKeepsABackupCopy) {
+    const QString backups = QString::fromStdString((folder / "backups").string());
+    session.setBackupFolder(backups);
+    const QString target = QString::fromStdString((folder / "budget").string());
+    edit("first");
+    ASSERT_TRUE(session.saveAs(target).ok());  // the file did not exist: no backup
+    EXPECT_TRUE(QDir(backups).entryList(QDir::Files).isEmpty());
+    edit("second");
+    ASSERT_TRUE(session.save().ok());  // overwrites: the first version is kept
+    EXPECT_EQ(QDir(backups).entryList({"budget-*.ods"}, QDir::Files).size(), 1);
+}
+
+TEST_F(RecoveryTest, OnlyTheNewestBackupsAreKept) {
+    const QString backups = QString::fromStdString((folder / "backups").string());
+    session.setBackupFolder(backups);
+    const QString target = QString::fromStdString((folder / "report").string());
+    edit("v0");
+    ASSERT_TRUE(session.saveAs(target).ok());
+    for (int i = 1; i <= 7; ++i) {
+        edit("v" + std::to_string(i));
+        ASSERT_TRUE(session.save().ok());
+    }
+    EXPECT_EQ(QDir(backups).entryList({"report-*.ods"}, QDir::Files).size(), 5);
+}
+
 }  // namespace
 }  // namespace tableur::ui

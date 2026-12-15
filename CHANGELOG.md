@@ -11,10 +11,13 @@ All notable changes to this project are documented here. The format follows
 - Engine: cell styles and number formats, stored once per style; partial style updates by range (F8).
 - Engine: copy, paste (formulas shift their relative references), paste text and range clearing (F10).
 - UI: Qt window with a painted grid, sheet tabs, formula bar, name box and status line (F9).
+- UI: document windows with a Window list, Open Recent, Save a Copy, Close, Full Screen, Find, Insert and
+  Delete rows and columns, Go to Cell, Fill Down and Right, Clear Formats, backup copies before a save, and
+  status bar sums (F12).
 - UI: toolbar with the most used commands, View, Window and Sheet menus (add, rename, delete sheets), Select All,
   selection, in-cell editing, Edit commands (Cut, Copy, Paste, Clear), Format commands, CSV import and
   export, recovery copies every minute with a recovery prompt at start (F10, F11).
-- Tests: 191 core and UI tests, including the PRD section 9 flows and a contract suite that the engine and the
+- Tests: 211 core and UI tests, including the PRD section 9 flows and a contract suite that the engine and the
   fake engine both pass.
 
 ### Known limits

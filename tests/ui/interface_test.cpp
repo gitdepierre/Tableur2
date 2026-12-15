@@ -236,6 +236,31 @@ TEST(View, GridlinesAndFormulasAreViewOptions) {
     EXPECT_FALSE(gridlines->isChecked());
 }
 
+TEST(Fill, FillDownCopiesTheTopRowWithRelativeReferences) {
+    QuietWindow window;
+    const SheetId sheet = window.session()->workbook()->sheets().front().id;
+    ASSERT_TRUE(window.session()->workbook()->setCell(sheet, CellAddress{0, 0}, "2").ok());
+    ASSERT_TRUE(window.session()->workbook()->setCell(sheet, CellAddress{0, 1}, "=A1*10").ok());
+    window.grid()->selectRange(RangeAddress{CellAddress{0, 0}, CellAddress{2, 1}});
+    window.fillDown();
+    EXPECT_EQ(window.session()->workbook()->cell(sheet, CellAddress{2, 1}).value().formula, "=A3*10");
+    EXPECT_EQ(window.session()->workbook()->cell(sheet, CellAddress{2, 0}).value().text, "2");
+}
+
+TEST(Fill, ClearFormatsKeepsTheContents) {
+    QuietWindow window;
+    const SheetId sheet = window.session()->workbook()->sheets().front().id;
+    ASSERT_TRUE(window.session()->workbook()->setCell(sheet, CellAddress{0, 0}, "kept").ok());
+    StylePatch bold;
+    bold.bold = true;
+    ASSERT_TRUE(window.session()->workbook()->formatRange(sheet, RangeAddress{CellAddress{0, 0}, CellAddress{0, 0}}, bold).ok());
+    window.grid()->setCurrentCell(CellAddress{0, 0});
+    window.clearFormats();
+    const auto cell = window.session()->workbook()->cell(sheet, CellAddress{0, 0}).value();
+    EXPECT_EQ(cell.text, "kept");
+    EXPECT_FALSE(window.session()->workbook()->style(cell.style).bold);
+}
+
 TEST(Window, MinimiseAndZoomAreInTheWindowMenu) {
     QuietWindow window;
     // The Window menu is built when it opens, so open it first.

@@ -146,6 +146,10 @@ MainWindow::MainWindow(QWidget* parent)
     edit->addSeparator();
     addCommand(edit, tr("Select &All"), QKeySequence::SelectAll, [this] { grid_->selectAll(); });
     edit->addSeparator();
+    addCommand(edit, tr("Fill &Down"), QKeySequence(Qt::CTRL | Qt::Key_D), [this] { fillDown(); });
+    addCommand(edit, tr("Fill &Right"), QKeySequence(Qt::CTRL | Qt::Key_R), [this] { fillRight(); });
+    addCommand(edit, tr("Clear &Formats"), QKeySequence(), [this] { clearFormats(); });
+    edit->addSeparator();
     addCommand(edit, tr("&Find..."), QKeySequence::Find, [this] { findCommand(); });
     addCommand(edit, tr("Find &Next"), QKeySequence(Qt::Key_F3), [this] { findNext(); });  // Cmd+G is Go to Cell
     addCommand(edit, tr("&Go to Cell..."), QKeySequence(Qt::CTRL | Qt::Key_G), [this] {
@@ -700,6 +704,54 @@ void MainWindow::deleteColumnsAtSelection() {
     const auto count = static_cast<std::uint16_t>(area.last.column - area.first.column + 1);
     if (auto done = session_->workbook()->deleteColumns(currentSheet_, area.first.column, count); !done) {
         reportError(tr("Delete columns"), done.error());
+    }
+}
+
+void MainWindow::fillDown() {
+    if (!session_->workbook() || (grid_->isEditing() && !grid_->commitEdit())) return;
+    const RangeAddress area = grid_->selection();
+    if (area.first.row == area.last.row) return;  // nothing below the top row
+    Workbook* book = session_->workbook();
+    const RangeAddress top{area.first, CellAddress{area.first.row, area.last.column}};
+    const auto payload = book->copy(currentSheet_, top);
+    if (!payload) {
+        reportError(tr("Fill down"), payload.error());
+        return;
+    }
+    for (std::uint32_t row = area.first.row + 1; row <= area.last.row; ++row) {
+        if (auto pasted = book->paste(currentSheet_, CellAddress{row, area.first.column}, payload.value()); !pasted) {
+            reportError(tr("Fill down"), pasted.error());
+            return;
+        }
+    }
+    grid_->selectRange(area);
+}
+
+void MainWindow::fillRight() {
+    if (!session_->workbook() || (grid_->isEditing() && !grid_->commitEdit())) return;
+    const RangeAddress area = grid_->selection();
+    if (area.first.column == area.last.column) return;  // nothing right of the left column
+    Workbook* book = session_->workbook();
+    const RangeAddress left{area.first, CellAddress{area.last.row, area.first.column}};
+    const auto payload = book->copy(currentSheet_, left);
+    if (!payload) {
+        reportError(tr("Fill right"), payload.error());
+        return;
+    }
+    for (std::uint16_t column = area.first.column + 1; column <= area.last.column; ++column) {
+        if (auto pasted = book->paste(currentSheet_, CellAddress{area.first.row, column}, payload.value()); !pasted) {
+            reportError(tr("Fill right"), pasted.error());
+            return;
+        }
+    }
+    grid_->selectRange(area);
+}
+
+// Clear Formats keeps the cells' contents and removes their style, in one undo step.
+void MainWindow::clearFormats() {
+    if (!session_->workbook() || (grid_->isEditing() && !grid_->commitEdit())) return;
+    if (auto cleared = session_->workbook()->setStyle(currentSheet_, grid_->selection(), CellStyle{}); !cleared) {
+        reportError(tr("Clear formats"), cleared.error());
     }
 }
 
