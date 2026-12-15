@@ -440,6 +440,26 @@ TEST(View, DarkAppearanceTogglesFromTheViewMenu) {
     EXPECT_EQ(window.failures, 0);
 }
 
+TEST(Colours, GridlineColourCanBeSetAndRestored) {
+    QuietWindow window;
+    const QColor defaultColour = window.grid()->gridlineColour();
+    window.grid()->setGridlineColour(QColor(0x80, 0x00, 0x00));
+    EXPECT_EQ(window.grid()->gridlineColour(), QColor(0x80, 0x00, 0x00));
+    window.grid()->setGridlineColour(QColor());
+    EXPECT_EQ(window.grid()->gridlineColour(), defaultColour);
+}
+
+TEST(Colours, AutomaticTextColourClearsTheExplicitColour) {
+    QuietWindow window;
+    const SheetId sheet = window.session()->workbook()->sheets().front().id;
+    window.grid()->selectRange(RangeAddress{CellAddress{0, 0}, CellAddress{0, 0}});
+    menuItem(window, "F&ormat", "&Automatic Text Colour")->trigger();
+    const CellStyle style = window.session()->workbook()->style(
+        window.session()->workbook()->cell(sheet, CellAddress{0, 0}).value().style);
+    EXPECT_EQ(style.textColor, 0u);
+    EXPECT_EQ(window.failures, 0);
+}
+
 TEST(Window, MinimiseAndZoomAreInTheWindowMenu) {
     QuietWindow window;
     // The Window menu is built when it opens, so open it first.

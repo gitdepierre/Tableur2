@@ -278,6 +278,11 @@ MainWindow::MainWindow(QWidget* parent)
     format->addSeparator();
     QAction* textColour =
         addCommand(format, tr("&Text Colour..."), QKeySequence(), [this] { chooseTextColour(); });
+    addCommand(format, tr("&Automatic Text Colour"), QKeySequence(), [this] {
+        StylePatch patch;
+        patch.textColor = 0;  // black in light cells, the palette's text colour in dark cells
+        formatSelection(patch);
+    });
     QAction* fillColour =
         addCommand(format, tr("&Background Colour..."), QKeySequence(), [this] { chooseFillColour(); });
     addCommand(format, tr("No &Background"), QKeySequence(), [this] {
@@ -372,6 +377,11 @@ MainWindow::MainWindow(QWidget* parent)
     headersAction->setCheckable(true);
     headersAction->setChecked(true);
     connect(headersAction, &QAction::toggled, this, [this](bool shown) { grid_->setShowHeaders(shown); });
+    view->addAction(tr("Gridline &Colour..."), [this] {
+        const QColor colour = QColorDialog::getColor(grid_->gridlineColour(), this, tr("Gridline Colour"));
+        if (colour.isValid()) grid_->setGridlineColour(colour);
+    });
+    view->addAction(tr("&Default Gridline Colour"), [this] { grid_->setGridlineColour(QColor()); });
     QAction* darkAction = view->addAction(tr("&Dark Appearance"));
     darkAction->setCheckable(true);
     connect(darkAction, &QAction::toggled, this, [this](bool dark) { grid_->setDarkAppearance(dark); });

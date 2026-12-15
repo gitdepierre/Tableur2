@@ -72,6 +72,9 @@ public:
     // black show the palette's text colour instead.
     void setDarkAppearance(bool dark);
     bool darkAppearance() const { return darkAppearance_; }
+    // The gridline colour chosen by the user (View > Gridline Colour). An invalid colour restores the palette's.
+    void setGridlineColour(const QColor& colour);
+    QColor gridlineColour() const { return gridlineOverride_.isValid() ? gridlineOverride_ : palette().gridLine; }
     // The row and column headers (View > Show Headers). Hidden headers take no space; the grid starts at the edge.
     void setShowHeaders(bool show);
     bool showHeaders() const { return showHeaders_; }
@@ -115,6 +118,7 @@ private:
     double zoom_ = 1.0;
     bool showHeaders_ = true;
     bool darkAppearance_ = false;
+    QColor gridlineOverride_;
     const GridPalette& palette() const;
     void ensureVisible(CellAddress at);
     void moveCursor(int rowStep, int columnStep, bool extend);

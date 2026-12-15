@@ -223,6 +223,11 @@ QPoint GridView::gridPoint(const QPointF& position) const {
     return QPoint(static_cast<int>(std::floor(position.x() / zoom_)), static_cast<int>(std::floor(position.y() / zoom_)));
 }
 
+void GridView::setGridlineColour(const QColor& colour) {
+    gridlineOverride_ = colour;
+    viewport()->update();
+}
+
 const GridPalette& GridView::palette() const {
     return darkAppearance_ ? kDarkPalette : kLightPalette;
 }
@@ -345,7 +350,7 @@ void GridView::paintCells(QPainter& painter, int firstColumn, int lastColumn, in
     const int columns = lastColumn - firstColumn + 1;
     const RangeAddress selected = selection();
 
-    painter.setPen(palette().gridLine);
+    painter.setPen(gridlineColour());
     for (int row = firstRow; row <= lastRow; ++row) {
         for (int column = firstColumn; column <= lastColumn; ++column) {
             const CellAddress at{static_cast<std::uint32_t>(row), static_cast<std::uint16_t>(column)};
@@ -367,7 +372,7 @@ void GridView::paintCells(QPainter& painter, int firstColumn, int lastColumn, in
                 if (style.borders.bottom) painter.drawLine(screen.bottomLeft(), screen.bottomRight());
                 if (style.borders.left) painter.drawLine(screen.topLeft(), screen.bottomLeft());
                 if (style.borders.right) painter.drawLine(screen.topRight(), screen.bottomRight());
-                painter.setPen(palette().gridLine);
+                painter.setPen(gridlineColour());
             }
 
             // With Show Formulas on, a formula cell shows its formula rather than its value.
@@ -383,7 +388,7 @@ void GridView::paintCells(QPainter& painter, int firstColumn, int lastColumn, in
             const Qt::TextFlag layout = style.wrap ? Qt::TextWordWrap : Qt::TextSingleLine;
             painter.drawText(screen.adjusted(kTextMargin, 0, -kTextMargin, 0), align | layout,
                              QString::fromStdString(shown));
-            painter.setPen(palette().gridLine);
+            painter.setPen(gridlineColour());
         }
     }
 
@@ -401,7 +406,7 @@ void GridView::paintHeaders(QPainter& painter, int firstColumn, int lastColumn, 
     if (!showHeaders_) return;
     const int offsetX = horizontalScrollBar()->value();
     const int offsetY = verticalScrollBar()->value();
-    painter.setPen(palette().gridLine);
+    painter.setPen(gridlineColour());
 
     // The corner and the headers stay in place while the cells scroll.
     painter.fillRect(QRect(0, 0, viewport()->width(), headerHeight()), palette().headerFill);
@@ -421,7 +426,7 @@ void GridView::paintHeaders(QPainter& painter, int firstColumn, int lastColumn, 
         painter.setPen(active ? kSelection : palette().text);
         painter.drawText(cell, Qt::AlignCenter, QString::number(row + 1));
     }
-    painter.setPen(palette().gridLine);
+    painter.setPen(gridlineColour());
     painter.drawLine(0, headerHeight(), viewport()->width(), headerHeight());
     painter.drawLine(headerWidth(), 0, headerWidth(), viewport()->height());
 }
